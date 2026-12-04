@@ -2417,6 +2417,12 @@ def main():
     parser.add_argument('--port', type=int, default=8000, help='监听端口，默认 8000')
     args = parser.parse_args()
 
+    # 启动初始化检测：号段缓存缺失或为空时，自动从 data 源文件加载（双向绑定见 tj12123）
+    boot = tj12123.ensure_pool_initialized()
+    print('号段库初始化检测: 缓存 %d 条, 源文件 %s（%s ~ %s）' % (
+        boot['cache_count'], boot.get('data_file') or '无',
+        boot.get('date_from') or '-', boot.get('date_to') or '-'))
+
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     print('车牌数据可视化服务已启动: http://%s:%s' % (args.host, args.port))
     try:

@@ -76,6 +76,12 @@ POOL_CACHE_FILE = os.path.join(CACHE_DIR, 'tj12123_pool.json')
 RULES_CACHE_FILE = os.path.join(CACHE_DIR, 'tj12123_rules.json')
 RULES_CACHE_TTL = 7 * 24 * 3600  # 规则文案变化很慢，缓存一周
 
+# 号段库源文件：data/tj12123_pool_*.txt 是号段库的持久镜像（留档 + 冷启动恢复）。
+# 与 .cache/tj12123_pool.json 双向绑定：缓存写入时回写源文件，源文件手工编辑后重建缓存；
+# 本机缓存不进仓库（.gitignore 已忽略 .cache/）。
+DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+DATA_SOURCE_PREFIX = 'tj12123_pool_'
+
 # 号段文本解析：形如「津D700H0-709H9」「D88L55」，日期形如 2026-11-05 / 2026年11月5日
 SEGMENT_TOKEN_RE = re.compile(r'([A-Z])(\d[A-Z0-9]{4})(?:\s*[-~]\s*(\d[A-Z0-9]{4}))?')
 # 官方号池公布的真实写法：「津D850K0 ~ D859K9」（第二个端点会省略首字母）
@@ -411,10 +417,70 @@ def load_pool_cache_raw():
     return payload
 
 
-def save_pool_cache(segments, source='manual'):
-    """写号段缓存（原子替换）"""
+def find_data_source():
+    """发现号段库源文件：data/tj12123_pool_*.txt 按文件名倒序取最新。
+
+    文件名带日期（tj12123_pool_20261124.txt），换新快照时改文件名即可切换绑定。
+    """
+    try:
+        names = sorted((n for n in os.listdir(DATA_DIR)
+                        if n.startswith(DATA_SOURCE_PREFIX) and n.endswith('.txt')),
+                       reverse=True)
+    except OSError:
+        return None
+    return os.path.join(DATA_DIR, names[0]) if names else None
+
+
+def export_pool_text(segments):
+    """把号段库导出成官方公布列表同格式的文本（每行一条，Tab 分列）。
+
+    行格式与人工留档一致：「车管所市所\t小型汽车\tD850K0 ~ 859K9\t2026-11-24」；
+    区间写法把归一时的 '-' 还原成 ' ~ '，单号保持原样。导出的文本再走
+    parse_pool_text 能逐字还原 —— 双向绑定必须真正可逆，否则对不齐。
+    """
+    lines = []
+    for seg in segments:
+        seg_text = str(seg.get('segment') or '').strip().upper()
+        if not seg_text:
+            continue
+        lines.append('\t'.join([
+            str(seg.get('dept') or ''),
+            str(seg.get('plate_type') or ''),
+            seg_text.replace('-', ' ~ '),
+            str(seg.get('release_date') or ''),
+        ]))
+    return '\n'.join(lines) + ('\n' if lines else '')
+
+
+def sync_data_file(segments, path=None):
+    """把号段库当前内容写回 data 源文件（原子替换），返回源文件路径。
+
+    没有源文件时按命名规范新建一个 —— 双向绑定下源文件是号段库的持久镜像，
+    删掉 .cache 也能从它完整恢复。
+    """
+    path = path or find_data_source() or os.path.join(
+        DATA_DIR, DATA_SOURCE_PREFIX + time.strftime('%Y%m%d') + '.txt')
+    os.makedirs(DATA_DIR, exist_ok=True)
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(export_pool_text(segments))
+    os.replace(tmp, path)
+    return path
+
+
+def save_pool_cache(segments, source='manual', sync_data=True, data_sync=None):
+    """写号段缓存（原子替换），并与 data 源文件保持双向绑定。
+
+    sync_data=True（默认）：写缓存的同时把号段库回写成源文件 ——
+    界面上的新增/修改/剔除最终都会走到这里，源文件永远不落后于缓存。
+    data_sync=(文件名, mtime)：从源文件加载缓存的场景用（源文件本身就是
+    最新内容，只记录同步水位、不回写），取值见 _rebind_data_source。
+    """
     segments = sorted(segments, key=lambda s: (s.get('release_date') or '', s.get('segment') or ''),
                       reverse=True)
+    if sync_data:
+        path = sync_data_file(segments)
+        data_sync = (os.path.basename(path), os.path.getmtime(path))
     payload = {
         'fetched_at': time.strftime('%Y-%m-%d %H:%M:%S'),
         'source': source,
@@ -423,6 +489,8 @@ def save_pool_cache(segments, source='manual'):
         'count': len(segments),
         'date_from': min([s.get('release_date') for s in segments if s.get('release_date')] or ['']),
         'date_to': pool_watermark(segments),
+        'data_file': (data_sync or (None,))[0],
+        'data_mtime': (data_sync or (None, None))[1],
     }
     _write_cache(POOL_CACHE_FILE, payload)
     return payload
@@ -485,8 +553,66 @@ def load_pool_cached():
 
     号段库是人工录入的持久数据（不再自动采集），所以不按 TTL 过期：
     录入一次就一直有效，只在人工剔除/新增时变化。
+
+    读取前先做 data 源文件 ↔ 缓存 的双向绑定检测（_rebind_data_source）：
+    缓存为空自动从源文件加载；源文件被手工编辑后以源文件为准重建。
     """
+    return _rebind_data_source(load_pool_cache_raw())
+
+
+def _rebind_data_source(raw):
+    """data 源文件 ↔ 号段缓存 的双向绑定检测（读路径上的自愈）。
+
+    · 缓存为空、源文件有内容 → 冷启动兜底：从源文件加载并记录同步水位；
+    · 缓存有 data_mtime、源文件的修改时间对不上 → 用户手工改了源文件，
+      源文件是持久事实，以它为准全量重建缓存（界面增删改都会回写源文件，
+      所以源文件永远不会落后于缓存，重建不丢数据）；
+    · 其余情况原样返回。旧缓存没有 data_mtime 字段时不误判，
+      等下一次写入建立绑定后，检测才生效。
+    """
+    src = find_data_source()
+    if not src:
+        return raw
+    try:
+        mtime = os.path.getmtime(src)
+    except OSError:
+        return raw
+    segments = raw.get('segments') or []
+    synced = raw.get('data_mtime')
+    if segments and (not synced or mtime == synced):
+        return raw
+    # 走到这里只有两种情况：缓存为空（冷启动）、或源文件被手工改动（mtime 漂移）
+    try:
+        with open(src, 'r', encoding='utf-8') as f:
+            segs = parse_pool_text(f.read())
+    except OSError:
+        return raw
+    if not segs:
+        return raw
+    if segments:
+        print('检测到 data 源文件被手工修改（%s），已按源文件重建号段库'
+              % os.path.basename(src))
+    save_pool_cache(segs, source=raw.get('source') if segments else 'data-import',
+                    sync_data=False, data_sync=(os.path.basename(src), mtime))
     return load_pool_cache_raw()
+
+
+def ensure_pool_initialized():
+    """服务启动时的初始化检测：号段缓存缺失或为空时，自动从 data 源文件加载。
+
+    双向绑定的另一半（缓存写入回写源文件、源文件改动重建缓存）分别在
+    save_pool_cache / load_pool_cached 里做；这里只负责启动这一刻的自愈，
+    返回摘要给启动日志。
+    """
+    raw = _rebind_data_source(load_pool_cache_raw())
+    segments = raw.get('segments') or []
+    return {
+        'cache_count': len(segments),
+        'data_file': raw.get('data_file') or (find_data_source() or '').split(os.sep)[-1] or None,
+        'date_from': raw.get('date_from') or None,
+        'date_to': raw.get('date_to') or None,
+        'source': raw.get('source'),
+    }
 
 
 def merge_segments(old, new):
