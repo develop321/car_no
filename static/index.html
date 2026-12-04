@@ -1,0 +1,3048 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>车牌数据可视化</title>
+<link rel="icon" href="data:,">
+<!-- 图表库本地优先：CDN 在部分网络下会加载失败，导致图表一片空白 -->
+<script src="/static/vendor/echarts.min.js"></script>
+<script>
+  if (!window.echarts) {
+    document.write('<script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"><\/script>');
+  }
+</script>
+<style>
+  :root {
+    --bg: #f4f6fb;
+    --panel: #ffffff;
+    --line: #e4e8f2;
+    --text: #1f2937;
+    --muted: #6b7280;
+    --primary: #2f6df6;
+    --primary-dark: #1e4fd0;
+    --danger: #e5484d;
+    --ok: #17a673;
+  }
+  * { box-sizing: border-box; }
+  html { overflow-y: scroll; }  /* 滚动条常驻：否则切换 Tab 时滚动条出现/消失会让内容宽度跳一下 */
+  body {
+    margin: 0; padding: 0 0 48px;
+    background: var(--bg); color: var(--text);
+    font-family: "PingFang SC", "Microsoft YaHei", -apple-system, "Segoe UI", sans-serif;
+    font-size: 14px;
+  }
+  header {
+    background: linear-gradient(120deg, #1e3a8a, #2f6df6);
+    color: #fff; padding: 20px 28px;
+  }
+  header h1 { margin: 0; font-size: 20px; font-weight: 600; }
+  header p { margin: 6px 0 0; opacity: .85; font-size: 13px; }
+  .wrap { max-width: 1360px; margin: 0 auto; padding: 0 20px; }
+  .tabs { display: flex; gap: 8px; margin: 18px 0 14px; }
+  .tab-btn {
+    padding: 9px 20px; border-radius: 8px; border: 1px solid var(--line);
+    background: #fff; color: var(--muted); cursor: pointer; font-size: 14px;
+  }
+  .tab-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+  /* Tab② 内部的两条独立链路切换（自定义组合 / 官方号段好号清单） */
+  .lane-switch { display: flex; gap: 8px; margin: 0 0 14px; flex-wrap: wrap; }
+  .lane-btn {
+    padding: 7px 16px; border-radius: 999px; border: 1px solid var(--line);
+    background: #fff; color: var(--muted); cursor: pointer; font-size: 13px;
+  }
+  .lane-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+  /* ---- 层次系统（Tab②「层次不齐」的根因就在这里）----
+     一级模块 = .panel / .card：同一套白卡外观（边框/圆角/内边距完全一致），
+                避免同一个页面里出现两种框体，视觉上互相打架。
+     二级分区 = .sub：模块内部左右分栏，不再套一层外框，靠标题区分层次。 */
+  .panel, .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px 18px;
+  }
+  .panel { margin-bottom: 16px; }
+  .card { margin-bottom: 0; }
+  .panel h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
+  /* 模块标题左侧主色竖条：一眼区分「一个模块」和「模块里的一段说明」 */
+  .panel h2 { padding-left: 9px; border-left: 3px solid var(--primary); line-height: 1.25; }
+  .form-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 12px 16px; align-items: end;
+  }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field label { font-size: 12px; color: var(--muted); }
+  .field input[type=text], .field input[type=number], .field input[type=month], .field select {
+    padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+    font-size: 14px; background: #fff; color: var(--text); width: 100%;
+    /* 固定高度 + 禁止收缩：百分比宽度会让控件的固有高度算不出来，
+       网格行高被算矮后输入框会被压扁、内容和下方文字叠在一起 */
+    height: 38px; flex-shrink: 0;
+  }
+  .field input:focus, .field select:focus { outline: none; border-color: var(--primary); }
+  .checks { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .checks label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; }
+  .btn-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  button {
+    padding: 8px 18px; border-radius: 8px; border: 1px solid var(--line);
+    background: #fff; cursor: pointer; font-size: 13px; color: var(--text);
+  }
+  button:hover { border-color: var(--primary); color: var(--primary); }
+  button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  button.primary:hover { background: var(--primary-dark); color: #fff; }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  .charts {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+    gap: 16px; margin-bottom: 16px;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 14px 16px 8px;
+  }
+  .card h3 { margin: 0 0 4px; font-size: 13.5px; font-weight: 600; }
+  .card .hint { margin: 0 0 6px; font-size: 12px; color: var(--muted); }
+  /* 二级分区：模块内部的左右分栏，无外框 */
+  .sub { min-width: 0; }
+  .sub > h3 { margin: 0 0 4px; font-size: 13.5px; font-weight: 600; }
+  .sub > .hint { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+  .chart { width: 100%; height: 340px; }
+  .stat-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+  .stat {
+    background: #f7f9ff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 12px; font-size: 13px;
+  }
+  .stat b { font-size: 15px; color: var(--primary); margin-left: 6px; }
+  .stat-sub { display: block; margin-top: 2px; font-size: 11.5px; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+  th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+  th { background: #f7f9ff; color: var(--muted); font-weight: 600; cursor: pointer; user-select: none; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .table-scroll { max-height: 420px; overflow: auto; margin-top: 10px; }
+  .tag {
+    display: inline-block; padding: 1px 8px; border-radius: 10px;
+    background: #eaf1ff; color: var(--primary-dark); font-size: 12px; margin-right: 6px;
+  }
+  .msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 13px; display: none; }
+  .msg.error { display: block; background: #fdecec; color: var(--danger); border: 1px solid #f6c9c9; }
+  .msg.info { display: block; background: #eaf1ff; color: var(--primary-dark); border: 1px solid #cfdcff; }
+  .pos-table td { padding: 6px 8px; }
+  .hidden { display: none !important; }
+  .loading { position: relative; opacity: .55; }
+  .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; }
+  .rule { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #f9fbff; }
+  .rule b { display: block; font-size: 13px; color: var(--primary-dark); margin-bottom: 4px; }
+  .rule span { font-size: 12.5px; color: #4b5563; line-height: 1.6; }
+  textarea {
+    padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px;
+    font-family: Menlo, Consolas, monospace; width: 100%; resize: vertical;
+  }
+  textarea:focus { outline: none; border-color: var(--primary); }
+  .batches { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 10px; }
+  .batch { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: #f9fbff; }
+  .batch h4 { margin: 0 0 6px; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .batch .no { font-family: Menlo, monospace; font-size: 12.5px; padding: 2px 0; }
+  .batch .no.hot { color: #e5484d; font-weight: 600; }
+  .st-hit { color: var(--ok); font-weight: 600; }
+  .st-taken { color: var(--danger); }
+  .st-invalid { color: #b45309; }
+  .st-skipped { color: var(--muted); }
+  .btn-mini { padding: 3px 10px; font-size: 12px; border-radius: 6px; }
+  .field-wide { grid-column: 1 / -1; }
+  /* 筛选类表单：列宽收紧，避免输入框拉满整行 */
+  .form-grid.compact { grid-template-columns: repeat(auto-fit, minmax(160px, 220px)); }
+  /* ---- Tab④ 号段库：标题行 + 弹窗 ---- */
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .panel-head h2 { margin: 0; }
+  .panel-head .btn-row { margin-top: 0; }
+  .add-sec { margin-bottom: 12px; }
+  .add-sec-title { font-size: 12.5px; color: var(--muted); }
+  .add-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  .rec-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: #f9fbff; }
+  .rec-card .btn-row { margin-top: 10px; }
+  .rec-card .hint { margin: 8px 0 0; font-size: 12px; color: var(--muted); line-height: 1.6; }
+  .rec-file {
+    display: block; width: 100%; font-size: 12.5px; padding: 8px;
+    border: 1px dashed var(--line); border-radius: 8px; background: #fff;
+  }
+  .rec-preview { margin-top: 10px; }
+  .rec-preview img { max-width: 100%; max-height: 260px; border: 1px solid var(--line); border-radius: 8px; }
+  /* ---- 弹窗 ---- */
+  .modal-mask {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, .45); z-index: 60;
+    display: flex; align-items: center; justify-content: center; padding: 24px;
+  }
+  .modal {
+    background: #fff; border-radius: 12px; width: min(560px, 100%); max-height: 84vh;
+    display: flex; flex-direction: column; box-shadow: 0 18px 48px rgba(15, 23, 42, .28);
+  }
+  .modal.wide { width: min(780px, 100%); }
+  .modal-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 13px 18px; border-bottom: 1px solid var(--line);
+  }
+  .modal-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+  .modal-body { padding: 16px 18px; overflow: auto; }
+  .modal-body table { margin-top: 0; }
+  .modal-body th { cursor: default; }
+  .modal-foot { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 10px; }
+  .modal-x { border: none; background: none; font-size: 18px; line-height: 1; color: var(--muted); cursor: pointer; padding: 0 2px; }
+  .modal-x:hover { color: var(--text); }
+  /* ---- 参数配置三列：基础信息 / 组合模式 / 号码段 ---- */
+  /* 列宽按内容分配：组合模式有 5 个复选框要排两行，给它多一点宽度；
+     align-items: stretch 让三列等高，底部对齐 */
+  .cfg-cols { display: grid; grid-template-columns: 0.85fr 1.3fr 1.25fr; align-items: stretch; }
+  .cfg-col {
+    min-width: 0; padding: 0 26px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .cfg-col:first-child { padding-left: 0; }
+  .cfg-col:last-child { padding-right: 0; }
+  /* 列与列之间用竖线分开，读者一眼看出这是三块并列的配置 */
+  .cfg-col + .cfg-col { border-left: 1px solid var(--line); }
+  /* 第一列只有两个下拉框，撑满整列显得过长，限宽后跟右边的控件更协调 */
+  .cfg-col.narrow .field { max-width: 250px; }
+  /* 功能按钮放在第三列底部：margin-top:auto 把它压到列底，
+     justify-content:flex-end 再把它推到列的右边缘 ——
+     两个方向都到头，才是整块参数区的右下角 */
+  .cfg-foot { margin-top: auto; display: flex; justify-content: flex-end; }
+  /* 标题改用主色竖条（跟 .panel h2 同一套语言）：
+     三条竖条等高等长，天然对齐，不会再出现横线长短不一的问题 */
+  .cfg-title {
+    margin: 0; padding-left: 9px; border-left: 3px solid var(--primary);
+    font-size: 12.5px; font-weight: 600; color: var(--primary-dark);
+    line-height: 1.25;
+  }
+  /* 复选框组改成网格排布，每行等宽对齐，不再出现 flex 换行导致的参差 */
+  .cfg-col .checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px 14px; }
+  @media (max-width: 900px) {
+    .cfg-cols { grid-template-columns: 1fr; }
+    .cfg-col { padding: 14px 0; }
+    .cfg-col + .cfg-col { border-left: none; border-top: 1px solid var(--line); }
+    .cfg-col.narrow .field { max-width: none; }
+    /* 窄屏改成两列，5 个复选框排 3 行，不会剩下一个孤零零掉到下一行 */
+    .cfg-col .checks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  /* ---- 可折叠模块：外观与 .panel 一致，标题可点开收起 ---- */
+  .fold.mod {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 0 18px; margin-bottom: 16px;
+  }
+  .fold.mod > summary {
+    cursor: pointer; margin: 0; list-style: none;
+    padding: 14px 0 14px 9px; border-left: 3px solid var(--primary);
+    font-size: 15px; font-weight: 600; color: var(--text);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .fold.mod > summary::-webkit-details-marker { display: none; }
+  .fold.mod > summary::before { content: '▸'; color: var(--muted); font-size: 12px; }
+  .fold.mod[open] > summary { margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+  .fold.mod[open] > summary::before { content: '▾'; }
+  /* 折叠时也能看到概况，不用展开就知道里面有什么 */
+  .fold-count { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); }
+  /* ---- 参数交互控件 ---- */
+  /* 规则速览：可折叠的参考资料，用虚线框和实心模块区分开 */
+  .fold {
+    background: var(--panel); border: 1px dashed var(--line); border-radius: 12px;
+    padding: 0 16px; margin-bottom: 14px;
+  }
+  .fold > summary {
+    cursor: pointer; padding: 12px 0; font-size: 13px; font-weight: 600;
+    color: var(--primary-dark); list-style: none;
+  }
+  .fold > summary::-webkit-details-marker { display: none; }
+  .fold > summary::before { content: '▸ '; color: var(--muted); }
+  .fold[open] > summary { border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+  .fold[open] > summary::before { content: '▾ '; }
+  .fold .hint { margin-top: 10px; }
+  .seg {
+    display: inline-flex; align-self: flex-start; border: 1px solid var(--line);
+    border-radius: 8px; overflow: hidden; background: #fff;
+  }
+  .seg-btn { padding: 7px 16px; font-size: 13px; cursor: pointer; border-right: 1px solid var(--line); color: var(--muted); }
+  .seg-btn:last-child { border-right: none; }
+  .seg-btn input { display: none; }
+  .seg-btn.on { background: var(--primary); color: #fff; }
+  .check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; height: 36px; }
+  /* ---- 好号评分与颜色 ---- */
+  .plate-chip {
+    display: inline-block; padding: 2px 9px; border-radius: 6px;
+    font-family: Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 600;
+    border: 1px solid transparent; white-space: nowrap;
+  }
+  .rarity-inline { margin-left: 8px; font-size: 12px; font-weight: 600; }
+  /* 号段公布 */
+  .seg-table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+  .seg-table th, .seg-table td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+  .seg-table th { background: #f7f9ff; color: var(--muted); font-weight: 600; }
+  .seg-table tr.pick { cursor: pointer; }
+  .seg-table tr.pick:hover td { background: #f2f7ff; }
+  .seg-table tr.on td { background: #e8f1ff; font-weight: 600; }
+  .rule-tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; margin-right: 6px; }
+  .rule-tag.no { background: #fdecec; color: #b42318; }
+  .rule-tag.yes { background: #eaf1ff; color: var(--primary-dark); }
+  .score-dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  /* Tab② 布局：上方一个「结果概览」模块（内部两栏不等宽），下方号码清单整块铺开 */
+  .pool-overview { display: grid; grid-template-columns: 1.45fr 1fr; gap: 26px; align-items: start; }
+  @media (max-width: 900px) { .pool-overview { grid-template-columns: 1fr; gap: 18px; } }
+  /* 表格横向滚动时表头保持可见 */
+  .table-scroll thead th { position: sticky; top: 0; z-index: 2; }
+  /* 操作列固定在表格右侧：横向滚动时「加入自选」永远点得到 */
+  .table-scroll th.op-col, .table-scroll td.op-col {
+    position: sticky; right: 0; background: #fff; z-index: 1;
+  }
+  .table-scroll th.op-col { background: #f7f9ff; z-index: 3; }
+  .table-scroll td.op-col { box-shadow: -7px 0 9px -7px rgba(31, 41, 55, .22); }
+  /* 「命中组合」列文字过长，截断并用 title 显示全文 */
+  .table-scroll td.hit-col { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+  /* 勾选列：窄列居中，表头复选框用来全选当前列表 */
+  .table-scroll th.pick-col, .table-scroll td.pick-col { width: 34px; padding: 6px 4px; text-align: center; }
+  .table-scroll th.pick-col input[type=checkbox], .table-scroll td.pick-col input[type=checkbox] {
+    width: 15px; height: 15px; cursor: pointer; vertical-align: middle; margin: 0;
+  }
+  /* 表头复选框：点它不要触发表头的排序行为 */
+  .table-scroll th.pick-col input[type=checkbox] { cursor: pointer; }
+  /* 批量计算按钮：和参数条里的输入框同高，视觉上是一排 */
+  .batch-btn { height: 38px; white-space: nowrap; }
+  /* 号码清单里的「号段」列：批量算多个号段时要能看清每个号来自哪一段 */
+  .table-scroll td.seg-col { max-width: 150px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+  /* 「入池 / 可选」列：可选的号显示在池天数，不可选的号显示还要等几天才能自编 */
+  .table-scroll td.entry-col { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .table-scroll td.entry-col.entry-wait { color: #b45309; font-weight: 600; }
+  /* 「是否可选」列：按入池天数判定能不能进自编池，一眼看出哪些号现在能提交 */
+  .table-scroll td.pickable-col { text-align: right; }
+  .pick-flag {
+    display: inline-block; padding: 1px 9px; border-radius: 10px;
+    font-size: 12px; font-weight: 600; white-space: nowrap;
+  }
+  .pick-flag.ok { background: #e6f7ef; color: var(--ok); }
+  .pick-flag.no { background: #f0f2f6; color: #8b93a3; }
+  /* 还没满开放天数、尚未进自编池的号：整行淡显，一眼看出编不了的原因 */
+  .table-scroll tr.row-not-in-pool td { opacity: .55; }
+  /* 统计说明行：轻量文字，不再用大块数字卡片，避免和上方统计条重复 */
+  .list-meta-row { margin-top: 10px; }
+  .list-meta { font-size: 12px; color: var(--muted); }
+  .list-meta b { color: var(--text); font-size: 13px; font-weight: 600; }
+  .table-hint { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+  /* 稀有度分布：竖排列表，每行 = 色块 + 名称 + 数量 + 占比条（撑住右栏高度） */
+  .rarity-list { display: flex; flex-direction: column; gap: 9px; margin: 10px 0 4px; }
+  .rarity-row {
+    display: grid; grid-template-columns: 10px 1fr auto; align-items: center;
+    gap: 8px 9px; font-size: 12.5px;
+  }
+  .rarity-row .rarity-name { color: var(--text); }
+  .rarity-row .rarity-num { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .rarity-row .rarity-bar {
+    grid-column: 1 / -1; height: 6px; border-radius: 3px;
+    background: #eef1f7; overflow: hidden;
+  }
+  .rarity-row .rarity-bar i { display: block; height: 100%; border-radius: 3px; }
+  /* 品质行下面那行小字：这一档大致对应哪些结构 */
+  .rarity-row .rarity-structs {
+    grid-column: 1 / -1; font-size: 11.5px; color: var(--muted);
+    line-height: 1.55; margin-top: -3px;
+  }
+  .score-meta {
+    font-size: 12px; color: var(--muted); line-height: 1.9;
+    margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line);
+  }
+  .score-meta code {
+    background: #f1f5f9; padding: 1px 6px; border-radius: 4px;
+    font-size: 11.5px; color: #334155; margin: 0 2px;
+  }
+  /* tips：悬停弹出的说明层（评分规则内容长，title 属性放不下） */
+  .tip-trigger {
+    display: inline-flex; align-items: center; gap: 3px;
+    margin-left: 8px; padding: 1px 8px; border-radius: 10px;
+    background: #f1f5f9; color: var(--muted);
+    font-size: 11.5px; font-weight: 600; cursor: help; user-select: none;
+  }
+  .tip-trigger:hover { background: #e2e8f0; color: var(--primary); }
+  .tip-pop {
+    position: absolute; z-index: 95; display: none;
+    width: 580px; max-width: calc(100vw - 24px);
+    padding: 14px 16px; background: #fff;
+    border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, .18);
+    font-size: 12px; line-height: 1.85; color: var(--text);
+  }
+  .tip-pop.show { display: block; }
+  .tip-pop b { color: var(--text); }
+  .tip-pop code {
+    background: #f1f5f9; padding: 1px 6px; border-radius: 4px;
+    font-size: 11.5px; color: #334155; margin: 0 2px;
+  }
+  .tip-pop .score-meta { margin: 0; padding: 0; border-top: none; }
+  /* 分数算法说明里的结构档位表：左右两列，26 种结构一屏看全 */
+  .score-meta .struct-table {
+    margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 0 26px;
+  }
+  @media (max-width: 900px) { .score-meta .struct-table { grid-template-columns: 1fr; } }
+  .score-meta .struct-table table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  .score-meta .struct-table th, .score-meta .struct-table td {
+    padding: 3px 6px; border-bottom: 1px solid var(--line); text-align: left;
+  }
+  .score-meta .struct-table th { color: var(--muted); font-weight: 600; }
+  .score-meta .struct-table td.st-dim { color: var(--muted); }
+  .score-meta .struct-table td.st-base {
+    text-align: right; font-variant-numeric: tabular-nums; color: var(--text); font-weight: 600;
+  }
+  /* 基准分列的表头跟数据一样右对齐，否则标题和内容看着错位 */
+  .score-meta .struct-table th.st-base { text-align: right; font-variant-numeric: tabular-nums; }
+  /* 表格「主结构」列里的次要结构 */
+  .table-scroll td.hit-col .struct-sub {
+    font-size: 11px; color: var(--muted); margin-top: 2px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  button.link-btn { border: none; background: none; padding: 8px 4px; color: var(--muted); text-decoration: underline; }
+  button.link-btn:hover { color: var(--danger); border: none; }
+  button.ghost { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>车牌数据可视化</h1>
+  <p>天津车牌号段 · 好号清单 · 选号模拟</p>
+</header>
+
+<div class="wrap">
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="analyse">① 摇号指标分析</button>
+    <button class="tab-btn" data-tab="plates">② 号码备选池 </button>
+    <button class="tab-btn" data-tab="pick">③ 选号模拟</button>
+    <button class="tab-btn" data-tab="real">④ 官方号码段</button>
+  </div>
+
+  <!-- ==================== 摇号指标分析 ==================== -->
+  <section id="tab-analyse">
+    <div class="panel">
+      <h2>参数设置</h2>
+      <div class="msg" id="analyse-msg"></div>
+      <div class="form-grid">
+        <div class="field">
+          <label>起始月份</label>
+          <input type="month" id="an-month-from">
+        </div>
+        <div class="field">
+          <label>结束月份</label>
+          <input type="month" id="an-month-to">
+        </div>
+        <div class="field">
+          <label>趋势图类型</label>
+          <div class="seg" id="an-type-seg">
+            <label class="seg-btn on"><input type="radio" name="an-type" value="line" checked>折线</label>
+            <label class="seg-btn"><input type="radio" name="an-type" value="bar">柱状</label>
+            <label class="seg-btn"><input type="radio" name="an-type" value="mixed">混合</label>
+          </div>
+        </div>
+        <div class="field">
+          <label>年度平均</label>
+          <label class="check"><input type="checkbox" id="an-show-avg" checked>叠加年度均值参考线</label>
+        </div>
+      </div>
+      <p class="hint" style="margin:8px 0 0;font-size:12px;color:var(--muted)">
+        按月份抓取：只会请求包含这些月份的公告页，比按页码抓取快很多。年度均值仅基于已选月份，月份不全时数值偏低。</p>
+      <div class="btn-row">
+        <button class="primary" id="an-run">抓取并渲染</button>
+        <button class="ghost" id="an-force">强制重抓</button>
+        <button class="link-btn" id="an-clear">清空图表</button>
+      </div>
+    </div>
+
+    <div class="charts">
+      <div class="card">
+        <h3>月度指标趋势</h3>
+        <p class="hint" id="trend-hint">左轴：配置指标/中签数；右轴：有效申请；最右轴：中签率(%)；虚线为年度均值</p>
+        <div class="chart" id="chart-trend"></div>
+      </div>
+      <div class="card">
+        <h3>年度平均趋势</h3>
+        <p class="hint">横轴为年份，值为该年各月均值：左轴=配置指标/中签数；右轴=有效申请；最右轴=中签率(%)</p>
+        <div class="chart" id="chart-yearavg"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>年度均值</h2>
+      <div class="stat-row" id="an-stats"></div>
+      <div class="table-scroll" style="max-height:320px">
+        <table id="an-year-table">
+          <thead>
+          <tr>
+            <th>年份</th>
+            <th class="num">记录月数</th>
+            <th class="num">均值样本月数</th>
+            <th class="num">年均配置指标</th>
+            <th class="num">年均有效申请</th>
+            <th class="num">年均中签数</th>
+            <th class="num">年均中签率(%)</th>
+          </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 号码池与好号标记 ==================== -->
+  <section id="tab-plates" class="hidden">
+    <!-- 规则速览放在两条链路上方：A / B 共用同一套规则，不需要重复看 -->
+    <details class="fold">
+      <summary>12123 选号规则速览（10 条，点击展开）</summary>
+      <div class="rules">
+        <div class="rule"><b>模块边界</b><span><strong>Tab②</strong> 分两条链路，共用同一张「号码清单」：链路 A 自己定规则组号（可自选池计算），链路 B 直接用官方已投放号段里的好号；<strong>Tab③</strong> 只做「模拟选号过程」（自编逐条验证 + 随机池 5 批）；<strong>Tab④</strong> 只做官方号码段的录入与维护（粘贴 / 图片 OCR / 剔除 / 导出）</span></div>
+        <div class="rule"><b>号牌格式</b><span>津 + 首字母（D–Z，剔除 I/O）+ 5 位号码主体；官方在投号段的形态是「3 位数字 + 1 位字母 + 1 位数字」（###@#），字母位可用字母由真实号段统计得出（不含 I、O）</span></div>
+        <div class="rule"><b>号池范围</b><span>天津官方口径：自编时「系统提供全部号池内可选号段……可以任意输入号池内号牌」—— 号池外的号在官方虚拟键盘上打不出来。所以本工具枚举的是<b>天津号池内 + 官方规则允许</b>的组合</span></div>
+        <div class="rule"><b>逐位联动</b><span id="rule-linkage">选完当前位，下一位的可选号会跟着变。哪些组合被禁，一条是官方硬规则，其余由真实号段反推，不写死。</span></div>
+        <div class="rule"><b>禁选号段</b><span>号牌后三位为 333/666/888/999，或含 33/66/88/99 的号段归竞价发放，不能自编（天津在役号段实测 0 命中，暂无实际影响）</span></div>
+        <div class="rule"><b>自编池</b><span>最多自编 20 个（4 组 × 5 个），只能选投放已满 7 天的号段；系统按意向顺序逐条验证，第一个可用就自动锁定且不能回退</span></div>
+        <div class="rule"><b>随机池</b><span>每批 10 个共 5 批；上一批没选中的，下一批不能再选，每批都有倒计时</span></div>
+        <div class="rule"><b>选号时效</b><span>选号后 5 个工作日内到车管所登记，逾期作废且 2 年内不能再在线选号；两种方式都没选到可去车管所 50 选 1</span></div>
+        <div class="rule"><b>号段消耗规律</b><span>号段按投放顺序消耗，好号先进随机池，投放满 7 天才进自编池 → 好号在自编池里大多已被挑走</span></div>
+        <div class="rule"><b>黄金窗口</b><span>实战经验：投放 10–15 天的号段自编成功率最高；太新没进自编池，太老好号已被挑光</span></div>
+        <div class="rule"><b>操作策略</b><span>意向顺序 = 优先级；某个字母位不可用说明该号段已被消耗过，果断换号段；20 次机会留给「对你有意义」的组合，别全押豹子吉利数</span></div>
+      </div>
+    </details>
+
+    <!-- 两条独立链路：A 自己定规则组号；B 直接用官方已投放号段里的好号 -->
+    <div class="lane-switch">
+      <button class="lane-btn active" data-lane="custom">链路 A · 自定义组合</button>
+      <button class="lane-btn" data-lane="official">链路 B · 号段优选</button>
+    </div>
+
+    <div id="lane-custom">
+    <div class="panel" id="sub-pool">
+      <h2>可自选池计算</h2>
+      <p class="hint" style="margin:-6px 0 12px;font-size:12.5px;color:var(--muted)">
+        不填号段 = 算天津号池里现在真能编的全部组合；填上号段 = 只算那一段（号段库里有就用真实投放数据，没有就当预判）。</p>
+      <div class="msg" id="custom-msg"></div>
+      <!-- 参数配置分三列：基础信息 → 组合模式 → 号码段（功能按钮在第三列输入框右边） -->
+      <div class="cfg-cols">
+        <div class="cfg-col narrow">
+          <h3 class="cfg-title">基础信息</h3>
+          <div class="field">
+            <label>地区简称</label>
+            <select id="pool-region"><option value="津" selected>津</option></select>
+          </div>
+          <div class="field">
+            <label>首字母（可不限）</label>
+            <select id="pool-first"></select>
+          </div>
+        </div>
+
+        <div class="cfg-col">
+          <h3 class="cfg-title">组合模式</h3>
+          <div class="field">
+            <label>组合格式（可多选 / 不限）</label>
+            <div class="checks" id="pool-patterns"></div>
+            <p class="hint" id="pool-patterns-hint" style="margin:6px 0 0;font-size:12px;color:var(--muted)"></p>
+          </div>
+        </div>
+
+        <div class="cfg-col">
+          <h3 class="cfg-title">号码段</h3>
+          <div class="field">
+            <label>号段（留空 = 天津号池全量）</label>
+            <input type="text" id="pool-segment" value="" placeholder="如 88___，或 700H0-709H9 区间">
+          </div>
+          <!-- 按钮放在第三列内部、沉到列底：视觉上就是整个参数区的右下角，
+               同时第三列被撑满，三列之间不会横着一条空白带 -->
+          <div class="cfg-foot">
+            <button class="primary" id="pool-run">计算可自选池</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /lane-custom -->
+
+    <!-- ============ 链路 B：官方已投放号段里的好号清单 ============ -->
+    <div id="lane-official" class="hidden">
+      <div class="panel">
+        <h2>官方号段 · 哪些号段里有好号组合</h2>
+        <p class="hint" style="margin:-6px 0 12px;font-size:12.5px;color:var(--muted)">
+          这条链路只用<strong>官方已投放的真实号段</strong>（号段由 Tab④「官方号码段管理与维护」负责入库）：
+          程序算出每个号段里哪些号算好号、占比多少，再结合投放时间、号段竞争与被占用可能性，给出一个「期望价值」综合分（越高越值得下手）。</p>
+        <div class="msg" id="off-msg"></div>
+        <!-- 链路 B 的交互是「先筛号段、再点行里的看好号」，与链路 A 的参数式计算不同，
+             这里保留单行参数条，不套链路 A 的三列骨架 -->
+        <div class="form-grid">
+          <div class="field">
+            <label>号段筛选</label>
+            <input type="text" id="off-kw" placeholder="如 720P / 2026-11">
+          </div>
+          <div class="field">
+            <label>排序</label>
+            <select id="off-sort">
+              <option value="value">期望价值</option>
+              <option value="score">最佳号分数</option>
+              <option value="ratio">好号占比</option>
+              <option value="date">投放时间（新→旧）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>显示条数</label>
+            <select id="off-limit">
+              <option value="0">不限</option>
+              <option value="20">20</option>
+              <option value="50">50</option>
+              <option value="80" selected>80</option>
+              <option value="150">150</option>
+              <option value="300">300</option>
+              <option value="500">500</option>
+            </select>
+          </div>
+          <!-- 批量计算：勾选号段后一次算完，结果并入下方共用的号码清单 -->
+          <div class="field">
+            <label>批量计算</label>
+            <button id="off-batch-run" class="primary batch-btn" disabled>批量计算勾选号段（已选 0 个）</button>
+          </div>
+        </div>
+        <!-- 说明文字放在参数条下方：上边距必须为正，否则会顶进上面的输入框 -->
+        <p class="hint" style="margin:10px 0 8px;font-size:12.5px;color:var(--muted)">
+          勾选号段后可一次算多个：计算时不按好号过滤，全部算出来后在下方「号码清单」里按品质筛选。</p>
+        <div class="table-scroll">
+          <table id="off-rank-table">
+            <thead>
+            <tr>
+              <th class="pick-col"><input type="checkbox" id="off-pick-all" title="全选当前列表（受「显示条数」限制，可设为不限）"></th>
+              <th>#</th><th>号段</th><th>投放时间</th><th class="num">已过天数</th><th>形态</th>
+              <th class="num">可用号</th><th class="num">好号数</th><th class="num">好号占比</th>
+              <th>最佳号</th><th class="num">期望价值</th><th class="op-col"></th>
+            </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+    </div><!-- /lane-official -->
+
+    <!-- ============ 共用：号码清单（两条链路同一套交互） ============ -->
+    <div id="pool-module">
+      <!-- 结果概览 / 号码清单都可折叠：没数据时默认收起，别占一屏空表格 -->
+      <details class="fold mod" id="pool-overview-fold">
+        <summary>结果概览<span class="fold-count" id="pool-overview-count"></span></summary>
+        <div class="pool-overview">
+          <div class="sub">
+            <h3>号码结构分布</h3>
+            <p class="hint">按主结构统计，能看出哪种靓号搭法最常见</p>
+            <div class="chart" id="chart-pool" style="height:300px"></div>
+          </div>
+          <div class="sub">
+            <h3>品质与评分<span class="tip-trigger" id="score-rule-tip" tabindex="0">ⓘ 评分规则</span></h3>
+            <p class="hint">颜色 = 分数落在哪一档（普通 → 顶级，共 6 档）</p>
+            <div class="rarity-list" id="pool-score-legend"></div>
+          </div>
+        </div>
+
+      </details>
+
+      <details class="fold mod" id="pool-list-fold">
+        <summary>号码清单<span class="fold-count" id="pool-list-count"></span></summary>
+        <p class="hint" style="margin:-6px 0 12px;font-size:12.5px;color:var(--muted)">
+          链路 A 与链路 B 的结果都进这张表：筛选即时生效，「#」列就是提交顺序（意向），按分数 / 期望价值 / 被占用可能性排序。</p>
+        <div class="msg" id="pool-msg"></div>
+        <div class="stat-row" id="pool-stats"></div>
+        <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+          <div class="field">
+            <label>最低品质</label>
+            <select id="pool-min-score">
+              <option value="0">不限</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>排序</label>
+            <select id="pool-sort">
+              <option value="score">分数</option>
+              <option value="value" selected>期望价值</option>
+              <option value="used">被占用可能性（低→高）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>号码结构</label>
+            <select id="pool-filter">
+              <option value="all">全部结构</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>号码包含</label>
+            <input type="text" id="pool-kw" placeholder="如 88">
+          </div>
+        </div>
+        <div class="list-meta-row" id="pool-list-stats"></div>
+        <p class="table-hint">下滑到底部自动加载更多；表格可左右滑动，「操作」列固定在右侧，随时可点「加入自选」。</p>
+        <div class="table-scroll" id="pool-table-scroll" style="max-height:clamp(320px,calc(100vh - 380px),560px)">
+          <table id="pool-table">
+            <thead>
+            <tr>
+              <th class="num">#</th><th>号码 · 品质</th><th>号段</th><th>主结构</th><th class="num">分数</th>
+              <th class="num">期望价值</th><th class="num">被占用可能性</th>
+              <th class="num" title="可选的号：已在自编池里待了几天；不可选的号：几天后可以自编">入池 / 可选</th><th class="num">是否可选</th>
+              <th class="op-col">操作</th>
+            </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="btn-row">
+          <button id="pool-fill" disabled>用前 20 个候选去模拟</button>
+        </div>
+      </details>
+
+      <div class="panel">
+        <h2>我的自选清单</h2>
+        <div class="msg" id="wl-msg"></div>
+        <div class="btn-row">
+          <button id="wl-export">导出为文本</button>
+          <button id="wl-clear">清空清单</button>
+        </div>
+        <div class="table-scroll">
+          <table id="wl-table">
+            <thead>
+            <tr><th>优先级</th><th>号牌号码</th><th>标签</th><th>备注</th><th>操作</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div><!-- /pool-module -->
+  </section>
+  <section id="tab-pick" class="hidden">
+    <div class="panel">
+      <h2>自编选号模拟</h2>
+      <p class="hint" style="margin:-6px 0 12px;font-size:12.5px;color:var(--muted)">
+        本模块只做<strong>模拟</strong>：按 12123 自编规则逐条验证意向号（第一个可用即锁定、不可回退），并模拟随机池 5 批 × 10 个。
+        号码池与好号标记在 Tab② 的「号码清单」，完整规则见 Tab② 顶部速览。</p>
+      <div class="msg" id="pick-msg"></div>
+      <div class="form-grid">
+        <div class="field">
+          <label>号段格式模板（@ 字母位 / # 数字位）</label>
+          <select id="pk-template">
+            <option value="A#####">津A + 5 位数字</option>
+            <option value="A##@##" selected>津A + 2数字+字母+2数字</option>
+            <option value="A###@#">津A + 3数字+字母+1数字</option>
+            <option value="A####@">津A + 4数字+字母</option>
+            <option value="@#####">津 + 字母 + 5 位数字</option>
+            <option value="custom">自定义模板…</option>
+          </select>
+        </div>
+        <div class="field hidden" id="pk-tpl-box">
+          <label>自定义模板（@ 字母位，# 数字位，6 位）</label>
+          <input type="text" id="pk-template-custom" placeholder="如 A##@##">
+        </div>
+        <div class="field">
+          <label>号段投放天数（今天 - 投放日）</label>
+          <input type="number" id="pk-age" value="12" min="1" max="365">
+        </div>
+        <div class="field field-wide">
+          <label>候选意向号（每行一个，按优先级，最多 20 个）</label>
+          <textarea id="pk-candidates" rows="6" placeholder="A88L55&#10;A66T66&#10;A52000"></textarea>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button class="primary" id="pk-run">开始模拟</button>
+        <button id="pk-fill">用自选清单填充候选</button>
+        <button id="pk-clear">清空</button>
+      </div>
+      <div class="stat-row" id="pk-summary"></div>
+      <div class="table-scroll">
+        <table id="pk-table">
+          <thead>
+          <tr><th>意向</th><th>组/序</th><th>号码 / 品质</th><th>状态</th><th class="num">分数</th><th>说明</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <h2 style="margin-top:16px">随机选号池模拟（5 批 × 10 个）</h2>
+      <div id="pk-random" class="batches"></div>
+    </div>
+
+  </section>
+  <section id="tab-real" class="hidden">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>官方号段库</h2>
+        <div class="btn-row">
+          <button class="primary" id="real-add">新增号段</button>
+          <button id="real-refresh">刷新</button>
+          <button id="real-export">导出</button>
+          <button id="real-open">打开官方号池页</button>
+        </div>
+      </div>
+      <div class="msg" id="real-msg"></div>
+      <div class="stat-row" id="real-status"></div>
+
+      <div class="form-grid compact" style="margin-top:16px">
+        <div class="field">
+          <label>号段筛选</label>
+          <input type="text" id="real-kw" placeholder="如 700 / K / 2026-11">
+        </div>
+        <div class="field">
+          <label>排序</label>
+          <select id="real-sort">
+            <option value="date">投放时间（新→旧）</option>
+            <option value="segment">号段</option>
+            <option value="count">可用号数</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>显示条数</label>
+          <input type="number" id="real-limit" value="80" min="10" max="500">
+        </div>
+      </div>
+      <div class="table-scroll" id="real-table-box">
+        <table id="real-table">
+          <thead>
+          <tr>
+            <th>#</th><th>号段</th><th>投放时间</th><th>已过天数</th><th>形态</th>
+            <th>可用号</th><th>号牌种类</th><th>操作</th>
+          </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var charts = {};
+  var analyseRows = [];
+
+  function $(id) { return document.getElementById(id); }
+
+  // 绑定事件：元素不存在就直接跳过。
+  // 否则某个可选按钮一缺失，这行就抛 TypeError，脚本后半段全部不执行，
+  // 表现是「页面上其它按钮突然全失灵」，极难定位。
+  function bind(id, event, handler) {
+    var el = $(id);
+    // 必须用 addEventListener：el['click'] = fn 只是挂了个普通属性，不会触发
+    if (el) { el.addEventListener(event, handler); }
+  }
+
+  function showMsg(elId, text, type) {
+    var el = $(elId);
+    if (!el) { return; }
+    el.textContent = text || '';
+    el.className = 'msg' + (text ? ' ' + (type || 'info') : '');
+  }
+
+  function post(url, body) {
+    return fetch(url, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body || {})
+    }).then(function (r) {
+      return r.json().then(function (data) {
+        if (data.code !== 0) { throw new Error(data.msg || '请求失败'); }
+        return data.data;
+      });
+    });
+  }
+
+  function fmt(n) {
+    if (n === null || n === undefined || n === '') { return '-'; }
+    if (typeof n === 'number') { return n.toLocaleString('zh-CN'); }
+    return n;
+  }
+
+  // ---------------- 弹窗 ----------------
+
+  var modalStack = [];
+
+  function openModal(opts) {
+    var mask = document.createElement('div');
+    mask.className = 'modal-mask';
+    var modal = document.createElement('div');
+    modal.className = 'modal' + (opts.wide ? ' wide' : '');
+    var head = document.createElement('div');
+    head.className = 'modal-head';
+    var title = document.createElement('h3');
+    title.textContent = opts.title || '';
+    var close = document.createElement('button');
+    close.className = 'modal-x';
+    close.textContent = '×';
+    close.onclick = closeModal;
+    head.appendChild(title);
+    head.appendChild(close);
+    var body = document.createElement('div');
+    body.className = 'modal-body';
+    if (opts.node) { body.appendChild(opts.node); }
+    else if (opts.text) { body.textContent = opts.text; }
+    modal.appendChild(head);
+    modal.appendChild(body);
+    if (opts.okText) {
+      var foot = document.createElement('div');
+      foot.className = 'modal-foot';
+      var cancel = document.createElement('button');
+      cancel.textContent = opts.cancelText || '取消';
+      cancel.onclick = closeModal;
+      var ok = document.createElement('button');
+      ok.className = 'primary';
+      ok.textContent = opts.okText;
+      ok.onclick = function () {
+        if (opts.onOk && opts.onOk() === false) { return; }
+        closeModal();
+      };
+      foot.appendChild(cancel);
+      foot.appendChild(ok);
+      modal.appendChild(foot);
+    }
+    mask.appendChild(modal);
+    mask.addEventListener('click', function (e) { if (e.target === mask) { closeModal(); } });
+    document.body.appendChild(mask);
+    modalStack.push(mask);
+  }
+
+  function closeModal() {
+    var mask = modalStack.pop();
+    if (mask && mask.parentNode) { mask.parentNode.removeChild(mask); }
+  }
+
+  function closeAllModals() {
+    while (modalStack.length) { closeModal(); }
+  }
+
+  function hexToRgba(hex, alpha) {
+    var h = String(hex || '').replace('#', '');
+    if (h.length === 3) { h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2]; }
+    var num = parseInt(h, 16);
+    if (isNaN(num)) { return 'rgba(148,163,184,0.16)'; }
+    return 'rgba(' + ((num >> 16) & 255) + ',' + ((num >> 8) & 255) + ',' + (num & 255) + ',' + alpha + ')';
+  }
+
+  /* ---------------- tips：悬停弹出说明 ----------------
+     评分规则内容长（公式 + 26 种结构基准分表），title 属性放不下，
+     所以做成一个浮层：鼠标移上去就弹出来，移开就收。 */
+  var tipPop = null;
+  function tipShow(trigger) {
+    if (!tipPop) {
+      tipPop = document.createElement('div');
+      tipPop.className = 'tip-pop';
+      document.body.appendChild(tipPop);
+    }
+    tipPop.innerHTML = trigger.getAttribute('data-tip') || '';
+    tipPop.classList.add('show');
+    var r = trigger.getBoundingClientRect();
+    var w = tipPop.offsetWidth;
+    var h = tipPop.offsetHeight;
+    var vw = document.documentElement.clientWidth;
+    // 右边放得下就放右边；放不下就往左展开 —— 宁可盖住图表，也不要盖住触发器
+    // 正下方的品质图例（看图例时正想对照规则）
+    var left;
+    if (r.left + w + 8 <= vw) {
+      left = r.left;
+    } else if (r.right - w - 8 >= 0) {
+      left = r.right - w;
+    } else {
+      left = Math.max(8, (vw - w) / 2);
+    }
+    var top = r.bottom + 8;
+    if (r.bottom + h + 20 > window.innerHeight) { top = Math.max(8, r.top - h - 8); }
+    tipPop.style.left = (left + window.scrollX) + 'px';
+    tipPop.style.top = (top + window.scrollY) + 'px';
+  }
+  function tipHide() { if (tipPop) { tipPop.classList.remove('show'); } }
+  document.addEventListener('mouseover', function (e) {
+    var t = e.target && e.target.closest ? e.target.closest('.tip-trigger') : null;
+    if (t) { tipShow(t); }
+    else if (!(tipPop && tipPop.contains(e.target))) { tipHide(); }
+  });
+  document.addEventListener('mouseout', function (e) {
+    var t = e.target && e.target.closest ? e.target.closest('.tip-trigger') : null;
+    if (t && !(tipPop && tipPop.contains(e.relatedTarget))) { tipHide(); }
+  });
+  // 触屏没有 hover，点一下也能看（鼠标点击不处理，悬停已经显示了）
+  document.addEventListener('click', function (e) {
+    if (e.pointerType && e.pointerType !== 'touch') { return; }
+    var t = e.target && e.target.closest ? e.target.closest('.tip-trigger') : null;
+    if (!t) { return; }
+    e.preventDefault();
+    if (tipPop && tipPop.classList.contains('show')) { tipHide(); } else { tipShow(t); }
+  });
+  window.addEventListener('scroll', tipHide, true);
+
+  // 号码色块：颜色 = 品质档位（按分数分档），悬停显示结构、品质条件与评分明细
+  function plateChip(item) {
+    var span = document.createElement('span');
+    span.className = 'plate-chip';
+    var color = item.color || '#cbd5e1';
+    span.textContent = item.plate;
+    span.style.background = hexToRgba(color, 0.16);
+    span.style.borderColor = hexToRgba(color, 0.55);
+    span.style.color = color;
+    var lines = [];
+    if (item.rarity) {
+      lines.push('品质：' + item.rarity + '（' + (item.rarity_desc || '') + '）');
+      lines.push('主结构：' + (item.main_struct || '无明显结构'));
+      // 除了主结构还命中了什么 —— 同样的结构搭法，命中越多越难得
+      var others = (item.hit_tags || []).filter(function (t) { return t !== item.main_struct; });
+      if (others.length) { lines.push('同时命中：' + others.join(' + ')); }
+    }
+    if (item.score !== undefined) { lines.push('分数 ' + item.score); }
+    var b = item.breakdown;
+    if (b) {
+      // 明细现在是「结构名 → 得分」加两个加成键，逐个显示，别写死维度名
+      lines.push(Object.keys(b).map(function (k) {
+        return k + ' ' + b[k];
+      }).join(' · '));
+    }
+    span.title = lines.join('\n');
+    return span;
+  }
+
+  /* ---------------- 图表基础 ---------------- */
+
+  function getChart(id) {
+    if (!window.echarts) { return null; }
+    if (!charts[id]) {
+      charts[id] = echarts.init($(id));
+    }
+    return charts[id];
+  }
+
+  var PALETTE = ['#2f6df6', '#17a673', '#f5a623', '#e5484d', '#8b5cf6', '#0ea5e9', '#ec4899'];
+
+  // 指标定义：name 展示名，axis 所属坐标轴（0 指标/中签数，1 申请数，2 中签率）
+  var METRIC_DEFS = {
+    set_no: {name: '配置指标', key: 'set_no', axis: 0},
+    apply_no: {name: '有效申请', key: 'apply_no', axis: 1},
+    succ_no: {name: '中签数', key: 'succ_no', axis: 0},
+    set_percent: {name: '中签率(%)', key: 'set_percent', axis: 2}
+  };
+
+  // 按年计算各指标的月均值（只统计有数据的月份）
+  function computeYearAverages(rows) {
+    var buckets = {};
+    rows.forEach(function (r) {
+      var bucket = buckets[r.year] || (buckets[r.year] = {});
+      Object.keys(METRIC_DEFS).forEach(function (k) {
+        var v = r[METRIC_DEFS[k].key];
+        if (v === null || v === undefined) { return; }
+        (bucket[k] || (bucket[k] = [])).push(v);
+      });
+    });
+    var avg = {};
+    Object.keys(buckets).forEach(function (y) {
+      avg[y] = {};
+      Object.keys(buckets[y]).forEach(function (k) {
+        var arr = buckets[y][k];
+        var sum = arr.reduce(function (a, b) { return a + b; }, 0);
+        avg[y][k] = Math.round((sum / arr.length) * 100) / 100;
+      });
+    });
+    return avg;
+  }
+
+  // 年度均值参考线（每个年份一条水平虚线；同轴同值去重，避免标签重叠）
+  function buildAvgLines(avgMap, key, axis, seen) {
+    var lines = [];
+    Object.keys(avgMap).sort().forEach(function (y, idx) {
+      var v = avgMap[y][key];
+      if (v === null || v === undefined) { return; }
+      var tag = axis + '@' + Math.round(v);
+      if (seen[tag]) { return; }
+      seen[tag] = true;
+      lines.push({
+        yAxis: v,
+        name: y + ' 年均',
+        lineStyle: {color: PALETTE[idx % PALETTE.length], type: 'dashed', width: 1.2}
+      });
+    });
+    return lines;
+  }
+
+  function baseOption(option) {
+    option.color = PALETTE;
+    if (!option.tooltip) { option.tooltip = {trigger: 'axis', axisPointer: {type: 'shadow'}}; }
+    if (!option.legend) { option.legend = {top: 0, type: 'scroll'}; }
+    option.grid = {left: 60, right: 60, top: 40, bottom: 40, containLabel: true};
+    option.textStyle = {fontFamily: '"PingFang SC","Microsoft YaHei",sans-serif'};
+    return option;
+  }
+
+  function renderTrend(rows, type, metrics, avgMap, showAvg) {
+    var chart = getChart('chart-trend');
+    if (!chart) { return; }
+    var labels = rows.map(function (r) { return r.label; });
+    var seenAvg = {};
+    // 不同量级的指标分轴：指标/中签数 -> 左轴，申请数 -> 右轴，中签率 -> 右侧偏移轴
+    var series = metrics.map(function (m, idx) {
+      var def = METRIC_DEFS[m];
+      var chartType = type === 'mixed' ? (def.key === 'set_no' ? 'bar' : 'line') : type;
+      var s = {
+        name: def.name,
+        type: chartType,
+        yAxisIndex: def.axis,
+        smooth: chartType === 'line',
+        connectNulls: false,
+        itemStyle: def.axis === 2 ? {color: '#8b5cf6'} : undefined,
+        data: rows.map(function (r) { return r[def.key]; })
+      };
+      if (showAvg && avgMap) {
+        s.markLine = {
+          silent: true,
+          symbol: 'none',
+          // 只在第一个指标上标注年份，避免多条均值线的标签互相堆叠
+          label: {show: idx === 0, position: 'insideEndTop', fontSize: 10, formatter: '{b}'},
+          data: buildAvgLines(avgMap, def.key, def.axis, seenAvg)
+        };
+      }
+      return s;
+    });
+
+    var option = baseOption({
+      legend: {top: 0, type: 'scroll'},
+      tooltip: {trigger: 'axis'},
+      grid: {left: 60, right: 150, top: 62, bottom: 40, containLabel: true},
+      xAxis: {type: 'category', data: labels, axisLabel: {rotate: labels.length > 12 ? 45 : 0}},
+      yAxis: [
+        {type: 'value', name: ''},
+        {type: 'value', name: '', position: 'right', splitLine: {show: false}},
+        {type: 'value', name: '', position: 'right', offset: 62, splitLine: {show: false}}
+      ],
+      series: series
+    });
+    chart.setOption(option, true);
+  }
+
+  function renderYearAvg(avgMap, years, metrics) {
+    var chart = getChart('chart-yearavg');
+    if (!chart) { return; }
+    var series = metrics.map(function (m) {
+      var def = METRIC_DEFS[m];
+      return {
+        name: def.name,
+        type: 'line',
+        yAxisIndex: def.axis,
+        symbolSize: 9,
+        connectNulls: false,
+        itemStyle: def.axis === 2 ? {color: '#8b5cf6'} : undefined,
+        data: years.map(function (y) {
+          var item = avgMap[y];
+          return item && item[def.key] !== undefined ? item[def.key] : null;
+        })
+      };
+    });
+    var option = baseOption({
+      legend: {top: 0, type: 'scroll'},
+      tooltip: {trigger: 'axis'},
+      grid: {left: 60, right: 150, top: 62, bottom: 40, containLabel: true},
+      xAxis: {type: 'category', data: years},
+      yAxis: [
+        {type: 'value', name: ''},
+        {type: 'value', name: '', position: 'right', splitLine: {show: false}},
+        {type: 'value', name: '', position: 'right', offset: 62, splitLine: {show: false}}
+      ],
+      series: series
+    });
+    chart.setOption(option, true);
+  }
+
+  function renderYearAverageTable(avgMap, rows) {
+    var tbody = $('an-year-table').querySelector('tbody');
+    tbody.innerHTML = '';
+    Object.keys(avgMap).sort().forEach(function (y) {
+      var months = rows.filter(function (r) { return r.year === y; }).length;
+      var sampleMonths = rows.filter(function (r) {
+        return r.year === y && r.set_percent !== null && r.set_percent !== undefined;
+      }).length;
+      var a = avgMap[y];
+      var tr = document.createElement('tr');
+      [y, months, sampleMonths, fmt(a.set_no), fmt(a.apply_no), fmt(a.succ_no), fmt(a.set_percent)].forEach(function (v, i) {
+        var td = document.createElement('td');
+        if (i > 0) { td.className = 'num'; }
+        td.textContent = v;
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+  }
+
+  /* ---------------- Tab 1: 摇号指标 ---------------- */
+
+  function num(v) {
+    if (v === undefined || v === null || v === '') { return null; }
+    var n = Number(v);
+    return isNaN(n) ? null : n;
+  }
+
+  function buildRows(ret) {
+    var rows = [];
+    Object.keys(ret).sort().forEach(function (year) {
+      var months = ret[year];
+      Object.keys(months).sort().forEach(function (month) {
+        var item = months[month];
+        rows.push({
+          label: year + '-' + month,
+          year: year,
+          month: month,
+          set_no: num(item.set_no),
+          apply_no: num(item.apply_no),
+          succ_no: num(item.succ_no),
+          set_percent: num(item.set_percent),
+          date_time: item.date_time || '-'
+        });
+      });
+    });
+    return rows;
+  }
+
+  function currentChartType() {
+    var radio = document.querySelector('input[name="an-type"]:checked');
+    return radio ? radio.value : 'line';
+  }
+
+  function syncTypeSeg() {
+    Array.prototype.forEach.call(document.querySelectorAll('#an-type-seg .seg-btn'), function (btn) {
+      var radio = btn.querySelector('input');
+      btn.classList.toggle('on', !!(radio && radio.checked));
+    });
+  }
+
+  // 拉取可用月份范围（后端扫公告列表页建立「年月 → 页码」索引），只用于限定选择器范围
+  function loadMonthRange() {
+    var fromInput = $('an-month-from');
+    var toInput = $('an-month-to');
+    fetch('/api/months')
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res.code !== 0) { throw new Error(res.msg || '加载失败'); }
+        var months = (res.data && res.data.months) || [];
+        if (!months.length) { return; }
+        var first = months[0];
+        var last = months[months.length - 1];
+        [fromInput, toInput].forEach(function (input) {
+          input.min = first;
+          input.max = last;
+        });
+        fromInput.value = first;
+        toInput.value = last;
+      })
+      .catch(function (err) {
+        showMsg('analyse-msg', '月份范围加载失败：' + err.message + '（仍可直接填写月份后抓取）', 'error');
+      });
+  }
+
+  // 把「起始月 ~ 结束月」展开成连续月份列表
+  function expandMonths(from, to) {
+    if (!from || !to) { return []; }
+    var fParts = String(from).split('-');
+    var tParts = String(to).split('-');
+    var fy = parseInt(fParts[0], 10);
+    var fm = parseInt(fParts[1], 10);
+    var ty = parseInt(tParts[0], 10);
+    var tm = parseInt(tParts[1], 10);
+    if (!fy || !fm || !ty || !tm) { return []; }
+    if (fy > ty || (fy === ty && fm > tm)) { return []; }
+    var out = [];
+    var y = fy;
+    var m = fm;
+    while ((y < ty || (y === ty && m <= tm)) && out.length < 240) {
+      out.push(y + '-' + (m < 10 ? '0' + m : m));
+      m += 1;
+      if (m > 12) { m = 1; y += 1; }
+    }
+    return out;
+  }
+
+  function runAnalyse(force) {
+    var from = $('an-month-from').value;
+    var to = $('an-month-to').value;
+    if (!from || !to) {
+      showMsg('analyse-msg', '请先选择起始月份与结束月份', 'error');
+      return;
+    }
+    var months = expandMonths(from, to);
+    if (!months.length) {
+      showMsg('analyse-msg', '月份区间不合法：起始月份需早于或等于结束月份', 'error');
+      return;
+    }
+    showMsg('analyse-msg', '正在抓取 ' + months.length + ' 个月的数据（' + months[0] + ' ~ ' +
+      months[months.length - 1] + '，首次抓取约需 10-60 秒）…', 'info');
+    $('an-run').disabled = true;
+    $('an-run').textContent = '抓取中…';
+
+    post('/api/analyse', {months: months, force: !!force})
+      .then(function (data) {
+        var rows = buildRows(data.ret || {});
+        analyseRows = rows;
+        var missing = (data.missing || []).length
+          ? '，' + data.missing.length + ' 个月份在公告里没有数据'
+          : '';
+        showMsg('analyse-msg',
+          '抓取完成，共 ' + rows.length + ' 条月度记录（' + months[0] + ' ~ ' + months[months.length - 1] +
+          missing + '，抓取时间 ' + (data.fetched_at || '-') + '）', 'info');
+        renderAnalyseView();
+      })
+      .catch(function (err) {
+        showMsg('analyse-msg', '抓取失败：' + err.message, 'error');
+      })
+      .finally(function () {
+        $('an-run').disabled = false;
+        $('an-run').textContent = '抓取并渲染';
+      });
+  }
+
+  function renderAnalyseView() {
+    var rows = analyseRows;
+    // 指标固定全量渲染，不作为可调参数
+    var metrics = Object.keys(METRIC_DEFS);
+
+    var avgMap = computeYearAverages(rows);
+    var avgYears = Object.keys(avgMap).sort();
+
+    renderTrend(rows, currentChartType(), metrics, avgMap, $('an-show-avg').checked);
+    renderYearAvg(avgMap, avgYears, metrics);
+    renderYearAverageTable(avgMap, rows);
+
+    var total = rows.reduce(function (acc, r) { return acc + (r.apply_no || 0); }, 0);
+    var succ = rows.reduce(function (acc, r) { return acc + (r.succ_no || 0); }, 0);
+    var setNo = rows.reduce(function (acc, r) { return acc + (r.set_no || 0); }, 0);
+    var rateRows = rows.filter(function (r) { return r.set_percent !== null && r.set_percent !== undefined; });
+    var avgRate = rateRows.length
+      ? (rateRows.reduce(function (acc, r) { return acc + r.set_percent; }, 0) / rateRows.length).toFixed(2)
+      : '-';
+    $('an-stats').innerHTML =
+      '<span class="stat">记录数<b>' + rows.length + '</b></span>' +
+      '<span class="stat">年均中签率<b>' + avgRate + '%</b></span>' +
+      '<span class="stat">有效申请合计<b>' + fmt(total) + '</b></span>' +
+      '<span class="stat">中签合计<b>' + fmt(succ) + '</b></span>' +
+      '<span class="stat">配置指标合计<b>' + fmt(setNo) + '</b></span>';
+  }
+
+  /* ---------------- 事件绑定 ---------------- */
+
+  // 只重算“可见容器”的图表：隐藏元素宽度为 0，resize 会把画布压成 100px
+  function resizeVisibleCharts(scope) {
+    Object.keys(charts).forEach(function (id) {
+      var dom = charts[id].getDom();
+      if (!dom) { return; }
+      if (scope && !scope.contains(dom)) { return; }
+      if (!dom.clientWidth) { return; }
+      charts[id].resize();
+    });
+  }
+
+  function switchTab(target) {
+    Array.prototype.forEach.call(document.querySelectorAll('.tab-btn'), function (b) {
+      b.classList.toggle('active', b.dataset.tab === target);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('section[id^="tab-"]'), function (sec) {
+      sec.classList.toggle('hidden', sec.id !== 'tab-' + target);
+    });
+    resizeVisibleCharts($('tab-' + target));
+    if (location.hash.slice(1) !== target) { location.hash = target; }
+    // 首次进入「12123 真实数据」时自动拉状态与号段
+    if (target === 'real') {
+      if (!realState.loaded) {
+        realState.loaded = true;
+        loadRealStatus().then(loadRealSegments);
+      }
+      fitRealTable();
+    }
+    // 进 Tab② 且停在链路 B 时，把官方号段排行刷新一遍
+    if (target === 'plates' && !$('lane-official').classList.contains('hidden')) {
+      renderOfficialRank();
+    }
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.tab-btn'), function (btn) {
+    btn.onclick = function () { switchTab(btn.dataset.tab); };
+  });
+
+  // 折叠区展开后重算图表尺寸（容器从隐藏变为可见时宽度才确定）
+  Array.prototype.forEach.call(document.querySelectorAll('details.fold'), function (fold) {
+    fold.addEventListener('toggle', function () {
+      if (!fold.open) { return; }
+      setTimeout(function () {
+        resizeVisibleCharts(fold);
+      }, 80);
+    });
+  });
+
+  bind('an-run', 'click', function () { runAnalyse(false); });
+  bind('an-force', 'click', function () { runAnalyse(true); });
+  bind('an-clear', 'click', function () {
+    analyseRows = [];
+    ['chart-trend', 'chart-yearavg'].forEach(function (id) {
+      if (charts[id]) { charts[id].clear(); }
+    });
+    $('an-stats').innerHTML = '';
+    $('an-year-table').querySelector('tbody').innerHTML = '';
+    showMsg('analyse-msg', '');
+  });
+  bind('an-show-avg', 'change', renderAnalyseView);
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="an-type"]'), function (radio) {
+    radio.onchange = function () { syncTypeSeg(); renderAnalyseView(); };
+  });
+
+  window.addEventListener('resize', function () {
+    resizeVisibleCharts(document.querySelector('section:not(.hidden)'));
+    fitRealTable();
+  });
+
+  syncTypeSeg();
+  loadMonthRange();
+
+  // 12123 的组合约束：一条官方硬规则，其余由真实号段反推，不在前端写死。
+  // 官方规则：自编号牌不能编写 3 个一样的数字（连续或不连续都包含）——
+  // 号段里虽然出现过这种号，但那是系统随机投放的，只能随机选到，编不出来。
+  var RULE_FLAGS = {allow_repeat_run: false, allow_zero_head: false};
+  (function () {
+    post('/api/tj12123/rules', {}).then(function (data) {
+      var r = (data && data.rules) || {};
+      var c = r.constraints || {};
+      if (c.allow_repeat_run !== undefined) { RULE_FLAGS.allow_repeat_run = !!c.allow_repeat_run; }
+      if (c.allow_zero_head !== undefined) { RULE_FLAGS.allow_zero_head = !!c.allow_zero_head; }
+      var notes = r.notes || [];
+      var ev = r.evidence || {};
+      var line = document.querySelector('#rule-linkage');
+      if (line && notes.length) {
+        line.innerHTML = '选完当前位，下一位的可选号会跟着变。哪些组合被禁，一条是官方硬规则，' +
+          '其余由真实号段反推（样本 ' + (ev.total_prefixes || 0) + ' 个号）：' +
+          notes.map(function (n) {
+            return n[0] + ' 出现 ' + n[1] + ' 次 → ' + (n[2] ? '允许' : '禁止') +
+              (n[3] ? '（' + n[3] + '）' : '');
+          }).join('；') + '。';
+      }
+    }).catch(function () {});
+  })();
+
+  // 组合格式：只列 12123 当前在投的形态。
+  // 写死一组形态等于允许算官方根本没在投的号段（比如天津的「5位数字」）——
+  // 那样算出来的号在 12123 上不存在，逐位约束也会因为形态对不上而失效。
+  (function () {
+    post('/api/pick/formats', {}).then(function (data) {
+      var box = $('pool-patterns');
+      var list = (data && data.shapes) || [];
+      if (!list.length) {
+        $('pool-patterns-hint').textContent =
+          '号段库里还没有真实号段，无法确定 12123 的号段形态 —— 先去 Tab④ 录入官方号段';
+        return;
+      }
+      // 不标采集数量：已录入的条数只是本地库的范围，不是官方号段总数
+      box.innerHTML = list.map(function (s) {
+        return '<label><input type="checkbox" value="' + s.shape + '" checked>' +
+          s.label + '（当前在投）</label>';
+      }).join('');
+      var cov = data.coverage || {};
+      var covText = '依据本地官方号段库' +
+        (cov.types && cov.types.length ? '（' + cov.types.join('、') + '）' : '') +
+        (cov.date_from ? '，已录入范围 ' + cov.date_from + ' ~ ' + cov.date_to : '');
+      $('pool-patterns-hint').textContent =
+        '只列当前在投的形态 —— ' + covText +
+        '；已录入范围之外的形态算出来的号现在编不了';
+    }).catch(function (err) {
+      $('pool-patterns-hint').textContent = '读取 12123 号段形态失败：' + err.message;
+    });
+  })();
+
+  // 首字母下拉（不限 / A-Z 剔除 I、O）
+  (function () {
+    var sel = $('pool-first');
+    var letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ'.split('');
+    sel.innerHTML = '<option value="">不限</option>' + letters.map(function (ch) {
+      return '<option value="' + ch + '">' + ch + '</option>';
+    }).join('');
+    // 默认「不限」：本地号段库只录到了 D 段，但历史号段不可查证，
+    // 不能据此断定天津只有 D —— 下拉必须给全 A-Z（I、O 不用）。
+    sel.value = '';
+  })();
+
+  /* ---------------- Tab 3: 12123 选号模拟 ---------------- */
+
+  var WISH_KEY = 'car_no_wishlist';
+  var wishlist = loadWishlist();
+
+  function loadWishlist() {
+    try {
+      var raw = window.localStorage.getItem(WISH_KEY);
+      var list = raw ? JSON.parse(raw) : [];
+      return Array.isArray(list) ? list : [];
+    } catch (e) { return []; }
+  }
+
+  function saveWishlist() {
+    try { window.localStorage.setItem(WISH_KEY, JSON.stringify(wishlist)); } catch (e) { /* 忽略 */ }
+  }
+
+  function pickTemplate(selectId) {
+    var sel = $(selectId);
+    if (sel.value === 'custom') {
+      return ($('pk-template-custom').value || '').trim().toUpperCase();
+    }
+    return sel.value;
+  }
+
+  var STATUS_TEXT = {
+    hit: ['可选中·自动锁定', 'st-hit'],
+    taken: ['已被选走', 'st-taken'],
+    invalid: ['不可自编', 'st-invalid'],
+    duplicate: ['重复意向', 'st-invalid'],
+    skipped: ['未继续验证', 'st-skipped']
+  };
+
+  function renderPickResult(data) {
+    var tbody = $('pk-table').querySelector('tbody');
+    tbody.innerHTML = '';
+    (data.items || []).forEach(function (item) {
+      var st = STATUS_TEXT[item.status] || [item.status, ''];
+      var tr = document.createElement('tr');
+      ['第 ' + item.index + ' 意向', '第 ' + item.group + ' 组 · 第 ' + item.order + ' 个'].forEach(function (v) {
+        var td = document.createElement('td');
+        td.textContent = v;
+        tr.appendChild(td);
+      });
+      var tdPlate = document.createElement('td');
+      tdPlate.appendChild(plateChip(item));
+      var rar = document.createElement('span');
+      rar.className = 'rarity-inline';
+      rar.textContent = item.rarity || '';
+      rar.style.color = item.color || '';
+      tdPlate.appendChild(rar);
+      tr.appendChild(tdPlate);
+      var tdStatus = document.createElement('td');
+      tdStatus.textContent = st[0];
+      tdStatus.className = st[1];
+      tr.appendChild(tdStatus);
+      var tdScore = document.createElement('td');
+      tdScore.className = 'num';
+      tdScore.textContent = item.score || '-';
+      tr.appendChild(tdScore);
+      var tdReason = document.createElement('td');
+      tdReason.textContent = item.reason;
+      tr.appendChild(tdReason);
+      tbody.appendChild(tr);
+    });
+
+    $('pk-summary').innerHTML =
+      '<span class="stat">模拟结果<b>' + (data.hit ? '锁定 ' + data.hit_plate : '20 次均未中') + '</b></span>' +
+      '<span class="stat">已验证意向<b>' + data.checked + '</b></span>' +
+      '<span class="stat">剩余自编机会<b>' + data.remaining + '</b></span>' +
+      '<span class="stat">号段投放<b>' + data.age_days + ' 天</b></span>';
+
+    var wrap = $('pk-random');
+    wrap.innerHTML = '';
+    (data.random_pool || []).forEach(function (batch, i) {
+      var box = document.createElement('div');
+      box.className = 'batch';
+      var h = document.createElement('h4');
+      h.textContent = '第 ' + (i + 1) + ' 批';
+      box.appendChild(h);
+      batch.forEach(function (p) {
+        var line = document.createElement('div');
+        line.className = 'no' + (p.hot ? ' hot' : '');
+        line.textContent = p.plate + (p.tags && p.tags.length ? '  ' + p.tags.join('/') : '');
+        box.appendChild(line);
+      });
+      wrap.appendChild(box);
+    });
+
+    var msg = (data.notes || []).join('；');
+    showMsg('pick-msg', msg + '。模拟基于公开规则 + 号码分数启发式模型，不代表真实号池占用数据', 'info');
+  }
+
+  // 号码清单的统一状态：链路 A 与链路 B 的结果都进这里
+  var poolState = {plates: [], shown: 0, data: null, request: null, source: null};
+
+  // 结果概览 / 号码清单 两个可折叠模块的开关状态
+  // 规则：没有数据时默认收起（免得一进来就是一张空表），算出结果后自动展开
+  function syncPoolFolds(hasData) {
+    ['pool-overview-fold', 'pool-list-fold'].forEach(function (id) {
+      var el = $(id);
+      if (el) { el.open = !!hasData; }
+    });
+  }
+
+  function renderPool(data, source) {
+    poolState.plates = data.plates || [];
+    poolState.data = data;
+    poolState.source = source || null;
+    poolState.shown = 300;
+    syncPoolFolds(poolState.plates.length > 0);
+    var ex = data.excluded || {};
+    var ruleExcluded = (ex.bid_block || 0) + (ex.all_zero || 0) + (ex.consecutive || 0) +
+      (ex.zero_head || 0) + (ex.repeat_run || 0) + (ex.other || 0);
+    var src = poolState.source || {};
+    // 多号段批量时，每个号段投放时间各不相同，概览里不给单一值，改成报涉及几个号段
+    var segSum = data.segments_summary || [];
+    var multiSeg = segSum.length > 1;
+    $('pool-stats').innerHTML =
+      '<span class="stat">来源<b>' + (src.label || '-') + '</b>' +
+        (src.note ? '<span class="stat-sub">' + src.note + '</span>' : '') + '</span>' +
+      '<span class="stat">' + (data.scope_label || src.spaceLabel || (data.whole_space ? '模板空间' : '号段空间')) +
+        '<b>' + fmt(data.space) + '</b>' +
+        (data.truncated ? '<span class="stat-sub">只扫了前一部分，枚举不完整</span>' : '') + '</span>' +
+      '<span class="stat">合规可编<b>' + fmt(data.valid_count) + '</b></span>' +
+      (data.pool_in_count !== undefined && data.pool_in_count < data.valid_count
+        ? '<span class="stat" title="天津官方：自编只能编「号池内」的号。号池外的号现在在 12123 上打不出来">号池内<b>' +
+          fmt(data.pool_in_count) + '</b></span>'
+        : '') +
+      '<span class="stat" title="48 分以上：连对子 / 两组对子 / 整号回文 / 顶级谐音 / 豹子 / 顺子这一档">值得下手（≥48分）<b>' +
+        fmt(tierPickCount(data.band_distribution)) + '</b></span>' +
+      '<span class="stat">平均分<b>' + (data.avg_score || 0) + '</b></span>' +
+      '<span class="stat">最高分<b>' + (data.max_score || 0) + '</b></span>' +
+      '<span class="stat" id="pool-rule-ex" title="按 12123 组号规则排除的不存在组合">规则排除<b>' + fmt(ruleExcluded) + '</b></span>' +
+      (multiSeg
+        ? '<span class="stat">本批号段<b>' + fmt(segSum.length) + '</b>' +
+          '<span class="stat-sub">各号段投放时间不同，逐段小结见链路 B</span></span>'
+        : '<span class="stat">投放<b>' + (data.age_days === undefined || data.age_days === null ? '-' : data.age_days + ' 天') + '</b>' +
+          (src.estimate
+            ? '<span class="stat-sub">未填官方在投号段，投放天数按 12 天估算</span>'
+            : (data.release_date ? '<span class="stat-sub">投放日期 ' + data.release_date + '</span>' : '')) + '</span>');
+    var ruleTip = document.getElementById('pool-rule-ex');
+    if (ruleTip) {
+      ruleTip.title = '按 12123 组号规则排除：连号 ' + (ex.consecutive || 0) +
+        '、3 个相同数字 ' + (ex.repeat_run || 0) +
+        '、0 开头 ' + (ex.zero_head || 0) +
+        '、竞价号段 ' + (ex.bid_block || 0) +
+        '、全零 ' + (ex.all_zero || 0);
+    }
+    // 折叠标题上直接给出概况，收起时也能知道里面有什么
+    $('pool-overview-count').textContent = poolState.plates.length
+      ? ('有结构 ' + fmt(data.good_count) + ' / ' + fmt(data.valid_count)) : '';
+
+    // 品质注解（颜色 = 分数落在哪一档）+ 结构分布图
+    var meta = data.score_meta || {};
+    var rarities = meta.rarities || [];
+    var tierStructs = meta.tier_structs || {};
+    // 右栏已经用列表列出了各品质档，这里讲「分数 / 期望价值怎么算」+ 结构档位表
+    var valueWeights = meta.value_weights || {};
+    var valueText = Object.keys(valueWeights).map(function (name) {
+      return '<code>' + name + '×' + valueWeights[name] + '</code>';
+    }).join('');
+    // 结构档位表：26 种结构的基准分 + 所属维度，规则一眼看全
+    // 拆成左右两列（高的在左），一屏就能看全，不用滚动
+    var structBase = meta.struct_base || {};
+    var structDim = meta.struct_dim || {};
+    var structKeys = Object.keys(structBase).sort(function (a, b) {
+      return structBase[b] - structBase[a];
+    });
+    var half = Math.ceil(structKeys.length / 2);
+    function structTableHTML(keys) {
+      var rows = keys.map(function (k) {
+        return '<tr><td class="st-name">' + k + '</td>' +
+          '<td class="st-dim">' + (structDim[k] || '') + '</td>' +
+          '<td class="st-base">' + structBase[k] + '</td></tr>';
+      }).join('');
+      return '<table><thead><tr><th>结构</th><th>维度</th><th class="st-base">基准分</th></tr></thead>' +
+        '<tbody>' + rows + '</tbody></table>';
+    }
+    var structRows = structTableHTML(structKeys.slice(0, half)) +
+      structTableHTML(structKeys.slice(half));
+    // 评分规则不再单独占版面，收进 tips 弹层（内容长，title 属性放不下）
+    var ruleHtml =
+      '<div class="score-meta">' +
+      '<b>分数怎么算</b><br>' +
+      '<code>主结构基准分 × 位置系数 × 数字位宽度系数</code>' +
+      '<br>+ 结构加成（每多命中一个独立维度 +2，封顶 6，主结构档位越高可加空间越小）' +
+      '<br><code>总分封顶 100</code>' +
+      '<br><b>位置系数</b><br>' +
+      '<code>整号即结构 1.00 / 落在尾部 0.97 / 落在开头 0.95 / 落在中段 0.92</code>' +
+      '<br><code>结构档位是排序主因，位置只做小幅微调</code>' +
+      '<br><b>数字位宽度系数</b><br>' +
+      '<code>4 位及以上 1.00 / 3 位 0.78 / 2 位 0.64 / 1 位 0.50</code>' +
+      '<br><code>号段把大部分位置固定住，数字位越少能变的花样越少，稀缺性越低</code>' +
+      '<br><b>同形态同分</b><br>' +
+      '<code>8888 与 4444 同分（都是四连豹子）、818 与 318 同分 —— 只看形态，不看单个数字吉利不吉利</code>' +
+      '<br><code>aabb / aaXbb / abab / abba 同为 62 分；aa 与 aXa 同为 44 分</code>' +
+      '<br><b>期望价值怎么算</b><br>' + valueText +
+      '<br><code>5 个因子加权，满分 100</code>' +
+      '<div class="struct-table">' + structRows + '</div>' +
+      '</div>';
+    var ruleTip = $('score-rule-tip');
+    if (ruleTip) { ruleTip.setAttribute('data-tip', ruleHtml); }
+    // 「最低品质」下拉：分档阈值从后端拿，以后改后端档位这里自动跟着变
+    var minScoreSel = $('pool-min-score');
+    var curMinScore = minScoreSel.value || '0';
+    minScoreSel.innerHTML = '<option value="0">不限</option>';
+    rarities.forEach(function (lv, i) {
+      if (!lv.min) { return; }
+      var opt = document.createElement('option');
+      opt.value = String(lv.min);
+      // 最高一档没有「及以上」，写「顶级（≥78 分）」更顺
+      opt.textContent = (i === rarities.length - 1)
+        ? lv.name + '（≥' + lv.min + ' 分）'
+        : lv.name + '及以上（≥' + lv.min + ' 分）';
+      minScoreSel.appendChild(opt);
+    });
+    if (minScoreSel.querySelector('option[value="' + curMinScore + '"]')) {
+      minScoreSel.value = curMinScore;
+    }
+
+    var rarityDist = data.band_distribution || {};
+    var legend = $('pool-score-legend');
+    legend.innerHTML = '';
+    // 稀有度改成竖排列表：色块 + 名称 + 数量 + 占比条，
+    // 右栏和左边图表高度接近，不会出现「一列图 + 一列空白」的失衡
+    // 分母用号码总数（普通档也占绝大多数），用「好号数」当分母会算出 223% 这种离谱占比
+    var poolTotal = data.valid_count || poolState.plates.length || 0;
+    rarities.forEach(function (r) {
+      var n = rarityDist[r.name] || 0;
+      var pct = poolTotal ? Math.round(n * 100 / poolTotal) : 0;
+      var row = document.createElement('div');
+      row.className = 'rarity-row';
+
+      var dot = document.createElement('i');
+      dot.className = 'score-dot';
+      dot.style.background = r.color;
+
+      var name = document.createElement('span');
+      name.className = 'rarity-name';
+      name.textContent = r.name + '（' + r.min + '~' + (r.max > 100 ? 100 : r.max) + ' 分）';
+      name.title = r.desc || '';
+
+      var num = document.createElement('span');
+      num.className = 'rarity-num';
+      num.textContent = n + ' 个 · ' + pct + '%';
+
+      var bar = document.createElement('span');
+      bar.className = 'rarity-bar';
+      var fill = document.createElement('i');
+      fill.style.width = pct + '%';
+      fill.style.background = r.color;
+      bar.appendChild(fill);
+
+      row.appendChild(dot);
+      row.appendChild(name);
+      row.appendChild(num);
+      row.appendChild(bar);
+
+      // 这一档大致对应哪些结构 —— 让「好号梯度」直接看得见
+      var structs = tierStructs[r.name] || [];
+      if (structs.length) {
+        var hint = document.createElement('span');
+        hint.className = 'rarity-structs';
+        hint.textContent = structs.join('、');
+        row.appendChild(hint);
+      }
+      legend.appendChild(row);
+    });
+
+    // 结构下拉（按主结构，如 四连豹子 / 连对子 / 对称号）—— 这一列就是「号码落在哪一梯」
+    var levelSelect = $('pool-filter');
+    var currentLevel = levelSelect.value;
+    var levelDist = data.struct_distribution || {};
+    var levelNames = Object.keys(levelDist).sort(function (a, b) {
+      return (levelDist[b] || 0) - (levelDist[a] || 0);
+    });
+    levelSelect.innerHTML = '<option value="all">全部结构（' + fmt(data.valid_count) + '）</option>';
+    levelNames.forEach(function (name) {
+      var opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = name + '（' + levelDist[name] + '）';
+      levelSelect.appendChild(opt);
+    });
+    if (levelDist[currentLevel]) { levelSelect.value = currentLevel; }
+
+    var chart = getChart('chart-pool');
+    if (chart) {
+      // 结构可能很多（细分后主结构有 19 种），只画前 10 种，其余归入“其它”。
+      // 图表容器高 300px 是固定的，15 行标签会挤到叠字，所以按「行数不超 11 行」控制，
+      // 再让 ECharts 兜底隐藏重叠的标签。
+      var names = levelNames.slice(0, 10);
+      var restNames = levelNames.slice(10);
+      var restCount = restNames.reduce(function (sum, n) { return sum + (levelDist[n] || 0); }, 0);
+      if (restCount) {
+        names = names.concat(['其它 ' + restNames.length + ' 种组合']);
+      }
+      var values = names.map(function (n) {
+        return n.indexOf('其它 ') === 0 ? restCount : (levelDist[n] || 0);
+      });
+      names = names.slice().reverse();
+      values = values.slice().reverse();
+      chart.setOption(baseOption({
+        tooltip: {trigger: 'axis'},
+        grid: {left: 165, right: 50, top: 16, bottom: 30, containLabel: true},
+        xAxis: {type: 'value', name: '数量'},
+        yAxis: {type: 'category', data: names,
+                axisLabel: {fontSize: 11, interval: 0, hideOverlap: true}},
+        series: [{
+          name: '号牌数量',
+          type: 'bar',
+          barMaxWidth: 18,
+          label: {show: true, position: 'right'},
+          data: values
+        }]
+      }), true);
+      chart.resize();
+    }
+    renderPoolTable();
+  }
+
+  // 值得下手的号 = 精品 + 极品 + 顶级（48 分及以上）
+  function tierPickCount(bandDist) {
+    var d = bandDist || {};
+    return (d['精品'] || 0) + (d['极品'] || 0) + (d['顶级'] || 0);
+  }
+
+  // 当前筛选后的号码列表：名次（rank = 提交顺序）由后端按所选排序给出，
+  // 这里只做即时筛选，不重新排序，避免「意向」列与后端名次对不上
+  function currentPoolList() {
+    var level = $('pool-filter').value;
+    var kw = ($('pool-kw').value || '').trim().toUpperCase();
+    // 最低品质现在按分数卡（品质本来就是按分数分的档），不再按「命中几类特征」
+    var minScore = Number($('pool-min-score').value || 0);
+    var list = poolState.plates.filter(function (item) {
+      if (minScore > 0 && (item.score || 0) < minScore) { return false; }
+      if (level !== 'all' && item.main_struct !== level) { return false; }
+      if (kw && item.plate.indexOf(kw) < 0) { return false; }
+      return true;
+    });
+    list.sort(function (a, b) { return (a.rank || 0) - (b.rank || 0); });
+    return list;
+  }
+
+  // 解析用户输入的号段：支持「津A12345」「A12345」「88___」等形式
+  // 返回 {first: 首字母, suffix: 首字母之后的部分}
+  function parseSegmentInput(raw) {
+    var s = String(raw || '').trim().toUpperCase();
+    if (!s) { return {first: '', suffix: ''}; }
+    // 去掉地区简称
+    s = s.replace(/^[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼]/, '');
+    // 首位字母 → 首字母
+    var first = '';
+    if (/^[A-Z]/.test(s)) {
+      first = s.charAt(0);
+      s = s.slice(1);
+    }
+    return {first: first, suffix: s};
+  }
+
+  // 全部可选的组合格式
+  function allPatterns() {
+    var out = [];
+    Array.prototype.forEach.call(document.querySelectorAll('#pool-patterns input'), function (cb) {
+      out.push(cb.value);
+    });
+    return out;
+  }
+
+  // 选中的组合格式列表（未选 = 全部）
+  function selectedPatterns() {
+    var out = [];
+    Array.prototype.forEach.call(document.querySelectorAll('#pool-patterns input'), function (cb) {
+      if (cb.checked) { out.push(cb.value); }
+    });
+    return out.length ? out : allPatterns();
+  }
+
+  // 某个组合格式是否与号段内容相容
+  function patternMatches(suffix, pattern) {
+    if (!suffix || suffix.length !== pattern.length) { return false; }
+    for (var i = 0; i < suffix.length; i++) {
+      var ch = suffix.charAt(i);
+      var t = pattern.charAt(i);
+      if (ch === '_') { continue; }
+      if (t === '@' && !(ch >= 'A' && ch <= 'Z')) { return false; }
+      if (t === '#' && !(ch >= '0' && ch <= '9')) { return false; }
+    }
+    return true;
+  }
+
+  // 号段可写成单个前缀（88___）或区间（700H0-709H9）；区间拆成两端分别校验
+  function segmentEnds(suffix) {
+    if (suffix.indexOf('-') < 0) { return [suffix]; }
+    var parts = suffix.split('-');
+    return [parts[0], parts.length > 1 ? parts[1] : ''];
+  }
+
+  // 校验号段与所选组合格式是否冲突，并按 12123 规则做逐位联动校验
+  function checkSegment() {
+    var parsed = parseSegmentInput($('pool-segment').value);
+    var input = $('pool-segment');
+    var message = '';
+    if (parsed.suffix) {
+      var ends = segmentEnds(parsed.suffix);
+      var patterns = selectedPatterns();
+      if (ends.length === 2 && ends[0].length !== ends[1].length) {
+        message = '号段区间两端位数不一致';
+      } else {
+        var bad = null;
+        ends.forEach(function (e) { if (e.length !== 5 && !bad) { bad = e; } });
+        if (bad) {
+          message = '号段应为 5 位（首字母之后），当前 ' + bad.length + ' 位';
+        } else {
+          var ok = false;
+          for (var i = 0; i < ends.length; i++) {
+            if (patterns.some(function (p) { return patternMatches(ends[i], p); })) { ok = true; break; }
+          }
+          if (!ok) {
+            message = '号段与组合格式对不上（数字位只能填数字、字母位只能填字母）';
+          }
+        }
+      }
+      // 单个号段时再做逐位联动校验（区间内的中间值由后端按规则排除）
+      if (!message && ends.length === 1) {
+        var body = ends[0];
+        // 某一位是不是数字位（@ 字母位 / # 数字位），与后端模板一致
+        var isDigit = function (k) {
+          return patterns.some(function (p) { return p.charAt(k) === '#'; });
+        };
+        var digits = [];
+        for (var k = 0; k < body.length; k++) {
+          var ch = body.charAt(k);
+          if (isDigit(k) && ch >= '0' && ch <= '9') { digits.push(ch); }
+        }
+        // 数字位以 0 开头：12123 不投放这种号段（实证里从未出现 → 才禁）
+        if (digits.length && digits[0] === '0' && !RULE_FLAGS.allow_zero_head) {
+          message = '数字位不能以 0 开头（12123 不投放这种号段）';
+        }
+        // 3 个一样的数字不能自编（官方规则，连续或不连续都包含）：
+        // "666" "888" "80808" 都编不出来，含 3 个相同数字的号只能随机选到。
+        if (!RULE_FLAGS.allow_repeat_run) {
+          var dcnt = {};
+          for (var k = 0; k < body.length; k++) {
+            if (isDigit(k)) {
+              var ch = body.charAt(k);
+              dcnt[ch] = (dcnt[ch] || 0) + 1;
+            }
+          }
+          for (var dch in dcnt) {
+            if (!message && dcnt[dch] >= 3) {
+              message = '数字 ' + dch + ' 出现了 ' + dcnt[dch] +
+                ' 个，自编号牌不能编写 3 个一样的数字（连续或不连续都包含）';
+            }
+          }
+        }
+      }
+    }
+    input.style.borderColor = message ? 'var(--danger)' : '';
+    input.title = message;
+    return !message;
+  }
+
+  // 号码清单表格：两条链路共用同一套列与交互
+  function renderPoolTable() {
+    var list = currentPoolList();
+    var slice = list.slice(0, poolState.shown);
+    var tbody = $('pool-table').querySelector('tbody');
+    tbody.innerHTML = '';
+    slice.forEach(function (item) {
+      var tr = document.createElement('tr');
+      // 链路 A 是自定义号段，没有真实投放日期：「是否可选 / 入池天数 / 被占用可能性」
+      // 这三项都判不了，如实留空，不拿假数据充数
+      var noDate = !item.release_date;
+
+      // 意向 = 提交顺序（第几个号）
+      var tdRank = document.createElement('td');
+      tdRank.className = 'num';
+      tdRank.textContent = item.rank === undefined ? '-' : item.rank;
+      tr.appendChild(tdRank);
+
+      // 号码 + 品质
+      var tdPlate = document.createElement('td');
+      tdPlate.appendChild(plateChip(item));
+      var rar = document.createElement('span');
+      rar.className = 'rarity-inline';
+      rar.textContent = item.rarity || '';
+      rar.style.color = item.color || '';
+      tdPlate.appendChild(rar);
+      tr.appendChild(tdPlate);
+
+      // 号段：批量算多个号段后，要能看清每个号来自哪一段
+      var tdSeg = document.createElement('td');
+      tdSeg.className = 'seg-col';
+      tdSeg.textContent = item.segment || '-';
+      tdSeg.title = item.segment || '';
+      tr.appendChild(tdSeg);
+
+      // 主结构：这一列直接回答「这个号属于哪一梯」—— 四连豹子 / 连对子 / 对称号…
+      var tdLevel = document.createElement('td');
+      tdLevel.className = 'hit-col';
+      var mainStruct = item.main_struct || '—';
+      tdLevel.textContent = mainStruct;
+      var others = (item.hit_tags || []).filter(function (t) { return t !== item.main_struct; });
+      tdLevel.title = mainStruct + (others.length ? '\n同时命中：' + others.join(' + ') : '');
+      if (others.length) {
+        var sub = document.createElement('div');
+        sub.className = 'struct-sub';
+        sub.textContent = '+ ' + others.join(' + ');
+        tdLevel.appendChild(sub);
+      }
+      tr.appendChild(tdLevel);
+
+      // 分数
+      var tdHeat = document.createElement('td');
+      tdHeat.className = 'num';
+      tdHeat.textContent = fmt(item.score);
+      tdHeat.style.color = item.color || '';
+      tdHeat.style.fontWeight = '600';
+      tdHeat.title = (item.breakdown ? Object.keys(item.breakdown).map(function (k) {
+        return k + ' ' + item.breakdown[k];
+      }).join(' / ') : '') + '（主结构分 + 结构加成，满分 100）';
+      tr.appendChild(tdHeat);
+
+      // 期望价值：唯一的综合指标，悬停看 5 个因子各自贡献了多少
+      var tdValue = document.createElement('td');
+      tdValue.className = 'num';
+      tdValue.textContent = item.value === undefined ? '-' : item.value.toFixed(1);
+      tdValue.style.fontWeight = '600';
+      var vf = item.value_factors || [];
+      tdValue.title = vf.length
+        ? ('期望价值 ' + item.value.toFixed(1) + ' = ' + vf.map(function (f) {
+            return f.name + ' ' + f.contrib.toFixed(1) + '（' + f.note + '）';
+          }).join(' ＋ ') + (noDate ? '（自定义号段无投放日期，入池天数按 12 天估算）' : ''))
+        : (item.value_note || '');
+      tr.appendChild(tdValue);
+
+      // 被占用可能性：模型估计这个号已经被别人选走的概率
+      var tdUsed = document.createElement('td');
+      tdUsed.className = 'num';
+      var notInPool = item.in_pool === false;
+      tdUsed.textContent = (noDate || notInPool)
+        ? '—' : (item.p_used === undefined ? '-' : (item.p_used * 100).toFixed(1) + '%');
+      tdUsed.title = noDate
+        ? '自定义号段没有投放日期，无法估算被占用可能性'
+        : (notInPool
+          ? '还没开放自编，不评估被占用可能性（能不能编看「是否可选」列）'
+          : '模型估计这个号已经被别人选走的概率，越低说明越好拿');
+      tr.appendChild(tdUsed);
+
+      // 入池 / 可选：可选的号显示「在自编池里待了几天」；
+      // 还没开放的号显示「N 天后可选」—— 原来一律显示「—」，看不出还要等多久
+      var tdEntry = document.createElement('td');
+      tdEntry.className = 'entry-col num';
+      if (noDate || item.pool_days === undefined || item.pool_days === null) {
+        tdEntry.textContent = '—';
+        tdEntry.title = noDate
+          ? '自定义号段没有投放日期，无法计算入池天数'
+          : '无投放日期，无法计算入池天数';
+      } else if (notInPool) {
+        var waitDays = item.days_to_open || 0;
+        tdEntry.classList.add('entry-wait');
+        tdEntry.textContent = waitDays + ' 天后可选';
+        tdEntry.title = '投放 ' + (item.release_date || '-') + '，已过 ' +
+          (item.age_days === undefined ? '-' : item.age_days) + ' 天，还差 ' + waitDays +
+          ' 天满开放期' + (item.open_date ? '（' + item.open_date + ' 起可以自编）' : '') +
+          '，现在编不了';
+      } else {
+        tdEntry.textContent = item.pool_days + ' 天';
+        tdEntry.title = '投放 ' + (item.release_date || '-') + '，已开放自编，在池子里待了 ' +
+          item.pool_days + ' 天';
+      }
+      tr.appendChild(tdEntry);
+
+      // 是否可选：按入池天数判定 —— 满开放期、进得了自编池才算能提交
+      var tdPick = document.createElement('td');
+      tdPick.className = 'pickable-col num';
+      var flag = document.createElement('span');
+      flag.className = 'pick-flag ' + ((noDate || notInPool) ? 'no' : 'ok');
+      flag.textContent = noDate ? '未知' : (notInPool ? '不可选' : '可选');
+      var daysToOpen = item.days_to_open || 0;
+      flag.title = noDate
+        ? '自定义号段没有投放日期，无法判断能不能自编'
+        : (notInPool
+          ? ('投放 ' + (item.release_date || '-') + '，已过 ' + (item.age_days === undefined ? '-' : item.age_days) +
+             ' 天，还差 ' + daysToOpen + ' 天满开放期，现在编不了')
+          : ('投放 ' + (item.release_date || '-') + '，已开放自编，在池子里待了 ' + item.pool_days + ' 天，可以提交'));
+      tdPick.appendChild(flag);
+      tr.appendChild(tdPick);
+
+      // 还没开放自编的号整行标灰：这类号现在编不了，不是模型算错
+      if (notInPool) { tr.classList.add('row-not-in-pool'); }
+
+      var tdOp = document.createElement('td');
+      tdOp.className = 'op-col';
+      var btn = document.createElement('button');
+      btn.className = 'btn-mini';
+      btn.textContent = '加入自选';
+      btn.onclick = function () { addToWishlist(item.plate, item.hit_tags, 'pool-msg'); };
+      tdOp.appendChild(btn);
+      tr.appendChild(tdOp);
+
+      tbody.appendChild(tr);
+    });
+    if (!slice.length) {
+      var empty = document.createElement('tr');
+      var td = document.createElement('td');
+      td.colSpan = 10;
+      td.textContent = poolState.plates.length
+        ? '当前筛选下没有号码，放宽条件再试'
+        : '还没有数据：链路 A 点「计算可自选池」，链路 B 在号段表点「看好号」或勾选号段后批量计算';
+      empty.appendChild(td);
+      tbody.appendChild(empty);
+    }
+    // 统计说明：上面的统计条已经给了号段空间/好号数等，这里只讲表格自身的条数
+    $('pool-list-stats').innerHTML =
+      '<span class="list-meta">筛选后 <b>' + fmt(list.length) + '</b> 个 · ' +
+      '本页展示 <b>' + fmt(slice.length) + '</b> 个 · ' +
+      '已加载 <b>' + fmt(poolState.plates.length) + '</b> 个</span>';
+    $('pool-list-count').textContent = poolState.plates.length
+      ? (fmt(list.length) + ' 个号码') : '';
+  }
+
+  // 当前排序方式的中文名（提示文案用）
+  function sortLabel() {
+    var sel = $('pool-sort');
+    var opt = sel.options[sel.selectedIndex];
+    return opt ? opt.textContent : '期望价值';
+  }
+
+  // 链路 A：自己定规则组号 → 结果进共用号码清单
+  bind('pool-run', 'click', function () {
+    var parsed = parseSegmentInput($('pool-segment').value);
+    if (!checkSegment()) {
+      showMsg('custom-msg', '号段与组合格式对不上，先把号段改对', 'error');
+      return;
+    }
+    var first = parsed.first || $('pool-first').value;
+    var patterns = selectedPatterns();
+    var segment = parsed.suffix;
+    showMsg('custom-msg', '计算中…（号段留空会扫描整个空间，需要几十秒）', 'info');
+    $('pool-run').disabled = true;
+    var payload = {
+      first: first, patterns: patterns, segment: segment,
+      // 填的号段在官方号段库里 → 后端直接用那一条算：
+      // 投放日期、入池天数、号段密度、逐位可用字符都是真实值，
+      // 而不是「整个空间」模式里的中性估计（否则同一个号两条链路两个期望价值）
+      official_segment: segment ? (first + segment) : '',
+      // 一次只取两千条：整个空间能扫出几十万个号，全量回传既慢又占内存
+      limit: 2000, only_good: false, min_hit: 0, sort_by: $('pool-sort').value || 'value'
+    };
+    poolState.request = payload;
+    post('/api/pick/pool', payload)
+      .then(function (data) {
+        // 首字母与号段用后端返回的「生效值」：
+        // 号段一旦在官方号段库里，首字母由号段本身决定，不能由下拉另指定
+        var effFirst = data.first || '任意首字母';
+        var effSeg = data.segment || '';
+        if (data.segments_summary && data.segments_summary.length === 1) {
+          effSeg = data.segments_summary[0].segment || effSeg;
+        }
+        renderPool(data, {
+          lane: 'custom',
+          label: '链路 A · 自定义组合',
+          note: effFirst + ' + ' + (data.patterns || patterns).join('/') + (effSeg ? ' + ' + effSeg : ''),
+          spaceLabel: data.scope_label || (data.whole_space ? '模板空间' : '号段空间'),
+          // 号段在官方号段库里 → 用真实投放日期；没对上才按估算
+          estimate: !data.release_date
+        });
+        // 号段一旦关联上官方号段，首字母就由号段本身决定 —— 把下拉同步过来，
+        // 免得界面显示 A、结果却是 D 段
+        if (data.first && $('pool-first').value !== data.first) {
+          $('pool-first').value = data.first;
+        }
+        $('pool-fill').disabled = false;
+        var scope = data.whole_space
+          ? '整个空间 ' + fmt(data.space) + ' 个号'
+          : '号段 ' + (data.first ? data.first : '任意首字母') + data.segment +
+            ' 共 ' + fmt(data.space) + ' 个号';
+        var skipText = (data.skipped || []).length
+          ? '（已跳过 ' + data.skipped.length + ' 种格式：' +
+            data.skipped.map(function (s) {
+              return s.pattern + '（' + (s.reason || '不匹配') + '）';
+            }).join('；') + '）'
+          : '';
+        // 空间太大时按配额采样，如实告知扫了多少，别让人以为算全了
+        var partial = (data.coverage || []).filter(function (c) { return !c.full; });
+        var coverText = partial.length
+          ? '（' + partial.map(function (c) {
+              return c.pattern + ' 扫 ' + fmt(c.scanned) + '/' + fmt(c.space);
+            }).join('，') + '，填上号段可算全）'
+          : '';
+        showMsg('custom-msg', scope + '，合规可自编 ' + fmt(data.valid_count) +
+          ' 个' + skipText + coverText + '（已排除竞价发放与全零号段）', 'info');
+        showMsg('pool-msg', '号码清单已更新：' + fmt(data.matched_count) + ' 个号码（按「' +
+          sortLabel() + '」排序），结果在下方表格', 'info');
+      })
+      .catch(function (err) { showMsg('custom-msg', '计算失败：' + err.message, 'error'); })
+      .finally(function () { $('pool-run').disabled = false; });
+  });
+
+  // 换排序 = 换提交顺序，名次和期望价值都会变，所以要重新问后端
+  function resortPool() {
+    if (!poolState.request) { renderPoolTable(); return; }
+    var req = poolState.request;
+    req.sort_by = $('pool-sort').value || 'value';
+    showMsg('pool-msg', '按「' + sortLabel() + '」重新排序中…', 'info');
+    post('/api/pick/pool', req)
+      .then(function (data) {
+        renderPool(data, poolState.source);
+        showMsg('pool-msg', '已按「' + sortLabel() + '」排序，' + fmt(data.matched_count) +
+          ' 个号码在下方清单', 'info');
+      })
+      .catch(function (err) { showMsg('pool-msg', '排序失败：' + err.message, 'error'); });
+  }
+
+  bind('pool-filter', 'change', renderPoolTable);
+  bind('pool-min-score', 'change', renderPoolTable);
+  bind('pool-sort', 'change', resortPool);
+  bind('pool-kw', 'input', renderPoolTable);
+  // 滚动到底部自动加载更多
+  $('pool-table-scroll').onscroll = function () {
+    var el = this;
+    if (el.scrollTop + el.clientHeight < el.scrollHeight - 40) { return; }
+    var total = currentPoolList().length;
+    if (poolState.shown < total) {
+      poolState.shown = Math.min(total, poolState.shown + 300);
+      renderPoolTable();
+    }
+  };
+  // 号段输入 → 自动拆分到首字母与组合格式，并做冲突校验
+  bind('pool-segment', 'input', function () {
+    var parsed = parseSegmentInput(this.value);
+    if (parsed.first) {
+      $('pool-first').value = parsed.first;
+    }
+    // 按号段内容自动调整勾选的组合格式（只保留与号段相容的）
+    if (parsed.suffix) {
+      var ends = segmentEnds(parsed.suffix);
+      var all = Array.prototype.slice.call(document.querySelectorAll('#pool-patterns input'));
+      var matched = all.filter(function (cb) {
+        return ends.every(function (e) { return patternMatches(e, cb.value); });
+      });
+      if (matched.length) {
+        all.forEach(function (cb) { cb.checked = matched.indexOf(cb) >= 0; });
+      }
+    }
+    checkSegment();
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('#pool-patterns input'), function (cb) {
+    cb.onchange = checkSegment;
+  });
+  bind('pool-fill', 'click', function () {
+    if (!poolState.plates.length) {
+      showMsg('pool-msg', '还没有号码：链路 A 点「计算可自选池」，链路 B 在号段表点「看好号」', 'error');
+      return;
+    }
+    var list = currentPoolList();
+    if (!list.length) {
+      showMsg('pool-msg', '当前筛选下没有号码，放宽条件再试', 'error');
+      return;
+    }
+    var top = list.slice(0, 20);
+    $('pk-candidates').value = top.map(function (i) { return i.plate; }).join('\n');
+    // 模板跟着清单走：首字母 + 形态（数字位# / 字母位@），
+    // 否则 Tab③ 会拿默认的「津A」模板去校验，号段是 D 开头就会全判「不可自编」
+    var sample = top[0].plate;
+    var shape = '';
+    for (var i = 1; i < sample.length; i++) {
+      var ch = sample.charAt(i);
+      shape += (ch >= '0' && ch <= '9') ? '#' : '@';
+    }
+    var tpl = sample.charAt(0) + shape;
+    $('pk-template').value = 'custom';
+    $('pk-tpl-box').classList.remove('hidden');
+    $('pk-template-custom').value = tpl;
+    showMsg('pool-msg', '已按当前名次填入前 ' + top.length + ' 个候选（模板同步改为 ' + tpl +
+      '），已切到 Tab③ 模拟', 'info');
+    switchTab('pick');
+  });
+
+  function addToWishlist(plate, tags, msgElId) {
+    plate = String(plate || '').trim().toUpperCase();
+    var msgId = msgElId || 'pick-msg';
+    if (!plate) { return; }
+    for (var i = 0; i < wishlist.length; i++) {
+      if (wishlist[i].plate === plate) {
+        showMsg(msgId, plate + ' 已在自选清单中', 'info');
+        return;
+      }
+    }
+    wishlist.push({plate: plate, tags: tags || [], note: ''});
+    saveWishlist();
+    renderWishlist();
+    showMsg(msgId, plate + ' 已加入自选清单', 'info');
+  }
+
+  function renderWishlist() {
+    var tbody = $('wl-table').querySelector('tbody');
+    tbody.innerHTML = '';
+    if (!wishlist.length) {
+      var tr = document.createElement('tr');
+      var td = document.createElement('td');
+      td.colSpan = 5;
+      td.textContent = '清单为空，可在上面的「号码清单」里点「加入自选」';
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+    wishlist.forEach(function (item, idx) {
+      var tr = document.createElement('tr');
+
+      var tdIdx = document.createElement('td');
+      tdIdx.textContent = idx + 1;
+      tr.appendChild(tdIdx);
+
+      var tdPlate = document.createElement('td');
+      tdPlate.textContent = item.plate;
+      tr.appendChild(tdPlate);
+
+      var tdTags = document.createElement('td');
+      tdTags.textContent = (item.tags || []).join('/') || '-';
+      tr.appendChild(tdTags);
+
+      var tdNote = document.createElement('td');
+      var input = document.createElement('input');
+      input.type = 'text';
+      input.value = item.note || '';
+      input.placeholder = '如 生日/纪念日';
+      input.style.cssText = 'padding:5px 8px;border:1px solid var(--line);border-radius:6px;width:160px';
+      input.onchange = function () {
+        item.note = input.value.trim();
+        saveWishlist();
+      };
+      tdNote.appendChild(input);
+      tr.appendChild(tdNote);
+
+      var tdOp = document.createElement('td');
+      var up = document.createElement('button');
+      up.className = 'btn-mini';
+      up.textContent = '上移';
+      up.onclick = function () {
+        if (idx === 0) { return; }
+        var tmp = wishlist[idx - 1];
+        wishlist[idx - 1] = wishlist[idx];
+        wishlist[idx] = tmp;
+        saveWishlist();
+        renderWishlist();
+      };
+      var del = document.createElement('button');
+      del.className = 'btn-mini';
+      del.textContent = '删除';
+      del.style.marginLeft = '6px';
+      del.onclick = function () {
+        wishlist.splice(idx, 1);
+        saveWishlist();
+        renderWishlist();
+      };
+      tdOp.appendChild(up);
+      tdOp.appendChild(del);
+      tr.appendChild(tdOp);
+
+      tbody.appendChild(tr);
+    });
+  }
+
+  bind('pk-template', 'change', function () {
+    $('pk-tpl-box').classList.toggle('hidden', this.value !== 'custom');
+  });
+  bind('pk-run', 'click', function () {
+    var tpl = pickTemplate('pk-template');
+    var age = Number($('pk-age').value || 12);
+    var text = $('pk-candidates').value || '';
+    if (!text.trim()) {
+      showMsg('pick-msg', '请先填写候选意向号', 'error');
+      return;
+    }
+    showMsg('pick-msg', '模拟中…', 'info');
+    $('pk-run').disabled = true;
+    post('/api/pick/simulate', {template: tpl, age_days: age, candidates: text, random_pool: true})
+      .then(renderPickResult)
+      .catch(function (err) { showMsg('pick-msg', '模拟失败：' + err.message, 'error'); })
+      .finally(function () { $('pk-run').disabled = false; });
+  });
+  bind('pk-fill', 'click', function () {
+    if (!wishlist.length) {
+      showMsg('pick-msg', '自选清单为空', 'error');
+      return;
+    }
+    $('pk-candidates').value = wishlist.map(function (i) { return i.plate; }).join('\n');
+    showMsg('pick-msg', '已把自选清单填入候选意向号（顺序即优先级）', 'info');
+  });
+  bind('pk-clear', 'click', function () {
+    $('pk-candidates').value = '';
+    $('pk-table').querySelector('tbody').innerHTML = '';
+    $('pk-random').innerHTML = '';
+    $('pk-summary').innerHTML = '';
+    showMsg('pick-msg', '');
+  });
+  bind('wl-export', 'click', function () {
+    if (!wishlist.length) {
+      showMsg('wl-msg', '自选清单为空', 'error');
+      return;
+    }
+    var text = wishlist.map(function (item, idx) {
+      return (idx + 1) + '. ' + item.plate + (item.note ? '  (' + item.note + ')' : '') +
+        ((item.tags || []).length ? '  [' + item.tags.join('/') + ']' : '');
+    }).join('\n');
+    showMsg('wl-msg', '自选清单（按优先级）：\n' + text, 'info');
+  });
+  bind('wl-clear', 'click', function () {
+    if (!wishlist.length) { return; }
+    wishlist = [];
+    saveWishlist();
+    renderWishlist();
+    showMsg('wl-msg', '自选清单已清空', 'info');
+  });
+
+  /* ================= ④ 12123 真实数据 ================= */
+
+  var realState = {status: null, segments: [], selected: null};
+  // 链路 B 号段表里被勾选的号段（键 = 号段名），用来做批量计算
+  var officialPicked = {};
+
+  function statCard(label, value, sub) {
+    var div = document.createElement('div');
+    div.className = 'stat';
+    div.appendChild(document.createTextNode(label + ' '));
+    var b = document.createElement('b');
+    b.textContent = value;
+    div.appendChild(b);
+    if (sub) {
+      var span = document.createElement('span');
+      span.className = 'stat-sub';
+      span.textContent = sub;
+      div.appendChild(span);
+    }
+    return div;
+  }
+
+  // 规则来源的中文说法（后端给的是内部标识）
+  function ruleSourceLabel(source) {
+    return {
+      'official-pool+page': '官方文案 + 真实号段',
+      'pool-empirical': '真实号段实证',
+      'official-page': '官方文案',
+      'builtin': '内置规则'
+    }[source] || source || '-';
+  }
+
+  function renderRealStatus(st) {
+    realState.status = st;
+    var box = $('real-status');
+    box.innerHTML = '';
+    var pool = st.pool || {};
+    box.appendChild(statCard('号段总数', fmt(pool.count) + ' 条',
+      '最近更新 ' + (pool.fetched_at || '-')));
+    box.appendChild(statCard('投放区间',
+      (pool.date_from || '-') + ' ~ ' + (pool.date_to || '-'),
+      '跨度 ' + fmt(pool.span_days) + ' 天'));
+    box.appendChild(statCard('规则来源', ruleSourceLabel(st.rules && st.rules.source)));
+  }
+
+  function loadRealStatus() {
+    return fetch('/api/tj12123/status')
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res.code !== 0) { throw new Error(res.msg || '加载失败'); }
+        renderRealStatus(res.data);
+      })
+      .catch(function (err) { showMsg('real-msg', '加载状态失败：' + err.message, 'error'); });
+  }
+
+  // ================= 号段维护：新增 / 修改 / 剔除 =================
+
+  var realOcrImage = null;   // 待识别的图片（data URL）
+
+  // 新增号段：截图（可选）或文本，预览确认后写入
+  function openAddSegmentModal() {
+    realOcrImage = null;
+    var box = document.createElement('div');
+
+    var textarea = document.createElement('textarea');
+    textarea.id = 'add-text';
+    textarea.rows = 5;
+    textarea.placeholder = '粘贴号段文本，每行一条';
+    box.appendChild(textarea);
+
+    // 缩略图：选图后才出现
+    var imgBox = document.createElement('div');
+    imgBox.className = 'rec-preview hidden';
+    box.appendChild(imgBox);
+
+    var row = document.createElement('div');
+    row.className = 'add-row';
+    var pickBtn = document.createElement('button');
+    pickBtn.className = 'btn-mini';
+    pickBtn.textContent = '选择图片';
+    var fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'image/*';
+    fileInput.className = 'hidden';
+    var tip = document.createElement('span');
+    tip.className = 'hint';
+    tip.style.margin = '0';
+    tip.textContent = '也可在此 Ctrl+V 粘贴截图';
+    row.appendChild(pickBtn);
+    row.appendChild(fileInput);
+    row.appendChild(tip);
+    box.appendChild(row);
+
+    var imgMsg = document.createElement('p');
+    imgMsg.className = 'hint hidden';
+    box.appendChild(imgMsg);
+
+    openModal({
+      title: '新增号段',
+      node: box,
+      okText: '解析预览',
+      onOk: function () {
+        previewAddSegment(box);
+        return false;
+      }
+    });
+
+    pickBtn.onclick = function () { fileInput.click(); };
+    fileInput.onchange = function () {
+      handleImageFile(fileInput.files && fileInput.files[0], imgBox, imgMsg, textarea);
+    };
+    // 在文本框里 Ctrl+V：剪贴板里有图片就识别图片，没有就照常粘贴文本
+    textarea.addEventListener('paste', function (e) {
+      var items = (e.clipboardData || {}).items || [];
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].type && items[i].type.indexOf('image/') === 0) {
+          var f = items[i].getAsFile();
+          if (f) {
+            e.preventDefault();
+            handleImageFile(f, imgBox, imgMsg, textarea);
+          }
+          return;
+        }
+      }
+    });
+  }
+
+  // 图片 → 放大转灰度 → 缩略图 → OCR 识别 → 文本填入文本框
+  function handleImageFile(file, imgBox, imgMsg, textarea) {
+    if (!file) { return; }
+    if (!/^image\//.test(file.type || '')) {
+      imgMsg.textContent = '请选择图片文件';
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function (e) {
+      var img = new Image();
+      img.onload = function () {
+        realOcrImage = preprocessOcrImage(img);
+        imgBox.innerHTML = '';
+        imgBox.classList.remove('hidden');
+        var preview = document.createElement('img');
+        preview.src = realOcrImage;
+        imgBox.appendChild(preview);
+        imgMsg.classList.remove('hidden');
+        imgMsg.textContent = '识别中…';
+        post('/api/tj12123/ocr', {image: realOcrImage})
+          .then(function (data) {
+            textarea.value = data.text || '';
+            imgMsg.textContent = '识别完成，解析出 ' + (data.count || 0) + ' 条，可在下方文本框修正';
+          })
+          .catch(function (err) { imgMsg.textContent = '识别失败：' + err.message; });
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  // 长边放大到 1600 以内并转灰度
+  function preprocessOcrImage(img) {
+    var scale = Math.max(1, 1600 / Math.max(img.width, img.height));
+    var w = Math.round(img.width * scale);
+    var h = Math.round(img.height * scale);
+    var canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    var ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, w, h);
+    var data = ctx.getImageData(0, 0, w, h);
+    var d = data.data;
+    for (var i = 0; i < d.length; i += 4) {
+      var g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      d[i] = d[i + 1] = d[i + 2] = g;
+    }
+    ctx.putImageData(data, 0, 0);
+    return canvas.toDataURL('image/png');
+  }
+
+  // 预览：解析文本 → 弹窗展示 → 确认后才写入
+  function previewAddSegment(box) {
+    var textarea = box.querySelector('#add-text');
+    var text = (textarea.value || '').trim();
+    if (!text) {
+      showMsg('real-msg', '请粘贴文本或提供图片', 'error');
+      return;
+    }
+    post('/api/tj12123/pool/parse', {text: text})
+      .then(function (data) {
+        var rows = data.segments || [];
+        if (!rows.length) {
+          showMsg('real-msg', '没解析出号段，请检查内容格式', 'error');
+          return;
+        }
+        openPreviewModal(rows, text);
+      })
+      .catch(function (err) { showMsg('real-msg', '解析失败：' + err.message, 'error'); });
+  }
+
+  function openPreviewModal(rows, text) {
+    var box = document.createElement('div');
+    box.innerHTML = '<table><thead><tr><th>#</th><th>号段</th><th>投放时间</th><th>号牌种类</th>' +
+      '<th>原始行</th></tr></thead><tbody></tbody></table>';
+    var tbody = box.querySelector('tbody');
+    rows.forEach(function (row, idx) {
+      var tr = document.createElement('tr');
+      [String(idx + 1), row.segment || '-', row.release_date || '-', row.plate_type || '-', row.label || '-']
+        .forEach(function (v) {
+          var td = document.createElement('td');
+          td.textContent = v;
+          tr.appendChild(td);
+        });
+      tbody.appendChild(tr);
+    });
+    openModal({
+      title: '解析预览（' + rows.length + ' 条）',
+      node: box,
+      wide: true,
+      okText: '确认写入',
+      onOk: function () {
+        writeRealPool(text);
+        return false;
+      }
+    });
+  }
+
+  function writeRealPool(text) {
+    post('/api/tj12123/pool/import', {text: text})
+      .then(function (data) {
+        closeAllModals();
+        showMsg('real-msg', '已写入，库内共 ' + data.count + ' 条号段', 'info');
+        loadRealStatus().then(loadRealSegments);
+      })
+      .catch(function (err) { showMsg('real-msg', '写入失败：' + err.message, 'error'); });
+  }
+
+  // 修改：号段文本 / 投放时间 / 号牌种类
+  function openEditSegmentModal(seg) {
+    var box = document.createElement('div');
+    box.className = 'form-grid compact';
+    [
+      {id: 'ed-seg', label: '号段', value: seg.segment || ''},
+      {id: 'ed-date', label: '投放时间', value: seg.release_date || ''},
+      {id: 'ed-type', label: '号牌种类', value: seg.plate_type || ''}
+    ].forEach(function (f) {
+      var field = document.createElement('div');
+      field.className = 'field';
+      var label = document.createElement('label');
+      label.textContent = f.label;
+      var input = document.createElement('input');
+      input.type = 'text';
+      input.id = f.id;
+      input.value = f.value;
+      field.appendChild(label);
+      field.appendChild(input);
+      box.appendChild(field);
+    });
+    openModal({
+      title: '修改号段',
+      node: box,
+      okText: '保存',
+      onOk: function () {
+        var ns = box.querySelector('#ed-seg').value.trim();
+        var nd = box.querySelector('#ed-date').value.trim();
+        var nt = box.querySelector('#ed-type').value.trim();
+        if (!ns) {
+          showMsg('real-msg', '号段不能为空', 'error');
+          return false;
+        }
+        post('/api/tj12123/pool/update', {
+          segment: seg.segment,
+          release_date: seg.release_date,
+          new_segment: ns,
+          new_release_date: nd,
+          plate_type: nt
+        })
+          .then(function () {
+            closeModal();
+            showMsg('real-msg', '已保存 ' + ns, 'info');
+            loadRealStatus().then(loadRealSegments);
+          })
+          .catch(function (err) { showMsg('real-msg', '保存失败：' + err.message, 'error'); });
+        return false;
+      }
+    });
+  }
+
+  function loadRealSegments() {
+    return post('/api/tj12123/segments', {})
+      .then(function (data) {
+        realState.segments = data.segments || [];
+        renderRealSegments();
+        renderOfficialRank();
+        // 保持之前选中的号段（按号段名匹配，不依赖下标）
+        var sel = null;
+        for (var i = 0; i < realState.segments.length; i++) {
+          if (realState.segments[i].segment === realState.selected) { sel = realState.segments[i]; break; }
+        }
+        if (sel) { openOfficialPool(sel); }
+      })
+      .catch(function (err) { showMsg('real-msg', '加载号段失败：' + err.message, 'error'); });
+  }
+
+  // 表格区高度自适应：按剩余屏幕高度伸展，底部不留大片空白
+  function fitRealTable() {
+    var box = $('real-table-box');
+    if (!box || $('tab-real').classList.contains('hidden')) { return; }
+    var avail = window.innerHeight - box.getBoundingClientRect().top - 20;
+    box.style.maxHeight = Math.max(280, Math.floor(avail)) + 'px';
+  }
+
+  function renderRealSegments() {
+    var kw = ($('real-kw').value || '').trim().toUpperCase();
+    var sortBy = $('real-sort').value;
+    var limit = parseInt($('real-limit').value || '80', 10);
+    var rows = realState.segments.filter(function (s) {
+      if (!kw) { return true; }
+      return (s.segment || '').toUpperCase().indexOf(kw) >= 0 ||
+        (s.release_date || '').indexOf(kw) >= 0 ||
+        (s.plate_type || '').indexOf(kw) >= 0;
+    });
+    rows.sort(function (a, b) {
+      if (sortBy === 'segment') { return (a.segment || '').localeCompare(b.segment || ''); }
+      if (sortBy === 'count') { return (b.valid_count || 0) - (a.valid_count || 0); }
+      return (b.release_date || '').localeCompare(a.release_date || '');
+    });
+    rows = rows.slice(0, limit);
+
+    var tbody = $('real-table').querySelector('tbody');
+    tbody.innerHTML = '';
+    if (!rows.length) {
+      var tr = document.createElement('tr');
+      var td = document.createElement('td');
+      td.colSpan = 8;
+      td.textContent = '号段库是空的，点「新增号段」录入';
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+    rows.forEach(function (s, idx) {
+      var tr = document.createElement('tr');
+      var cells = [];
+      cells.push(String(idx + 1));
+      cells.push(s.segment);
+      cells.push(s.release_date || '-');
+      cells.push(s.age_days === null || s.age_days === undefined ? '-' : s.age_days + ' 天');
+      cells.push(s.shape || '-');
+      cells.push(fmt(s.valid_count));
+      cells.push(s.plate_type || '-');
+      cells.forEach(function (v, i) {
+        var td = document.createElement('td');
+        td.textContent = v;
+        tr.appendChild(td);
+      });
+      // 管理操作：跳到 Tab② 链路 B 看这个号段的好号；或把脏数据剔除出本地库
+      var opTd = document.createElement('td');
+      var viewBtn = document.createElement('button');
+      viewBtn.className = 'btn-mini';
+      viewBtn.textContent = '看好号';
+      viewBtn.title = '到 Tab② 链路 B 查看该号段里的好号与期望价值';
+      viewBtn.onclick = function () {
+        switchTab('plates');
+        switchLane('official');
+        openOfficialPool(s);
+      };
+      var delBtn = document.createElement('button');
+      delBtn.className = 'btn-mini';
+      delBtn.textContent = '剔除';
+      delBtn.title = '从本地号段库删掉这条（官方误投或脏数据）';
+      delBtn.onclick = function () { deleteRealSegment(s); };
+      var editBtn = document.createElement('button');
+      editBtn.className = 'btn-mini';
+      editBtn.textContent = '修改';
+      editBtn.title = '修改号段 / 投放时间 / 号牌种类';
+      editBtn.onclick = function () { openEditSegmentModal(s); };
+      opTd.appendChild(viewBtn);
+      opTd.appendChild(editBtn);
+      opTd.appendChild(delBtn);
+      tr.appendChild(opTd);
+      tbody.appendChild(tr);
+    });
+    fitRealTable();
+  }
+
+  // 号段维护：剔除一条脏数据，剔除前弹窗确认
+  function deleteRealSegment(seg) {
+    openModal({
+      title: '确认剔除',
+      text: '从号段库剔除 ' + seg.segment + ' ？',
+      okText: '剔除',
+      onOk: function () {
+        post('/api/tj12123/pool/delete', {segment: seg.segment})
+          .then(function (data) {
+            showMsg('real-msg', '已剔除，库内剩 ' + data.total + ' 条', 'info');
+            loadRealStatus().then(loadRealSegments);
+          })
+          .catch(function (err) { showMsg('real-msg', '剔除失败：' + err.message, 'error'); });
+      }
+    });
+  }
+
+  // 导出号段库（本地档案，方便留底与迁移）
+  function exportRealSegments() {
+    var data = realState.segments || [];
+    if (!data.length) { showMsg('real-msg', '号段库是空的，没什么可导出', 'error'); return; }
+    var blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'});
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'tj12123_segments_' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    showMsg('real-msg', '已导出 ' + data.length + ' 条号段', 'info');
+  }
+
+  // ================= 链路 B：官方号段里的好号清单 =================
+
+  // 号段维度的排行：哪些号段最值得下手
+  // 号段期望价值 = 该号段里最好那个号的期望价值
+  function segExpectedValue(s) {
+    return s.best_value || 0;
+  }
+
+  // 号段内最好那个号的分数（按「最佳号分数」排序时用）
+  function segBestScore(s) {
+    var b = (s.best_plates || [])[0];
+    return b ? (b.score || 0) : 0;
+  }
+
+  // 当前被勾选的号段行（按勾选顺序从号段库里取，避免表头/筛选变化后拿到脏数据）
+  function pickedOfficialSegments() {
+    return realState.segments.filter(function (s) { return officialPicked[s.segment]; });
+  }
+
+  // 刷新勾选相关的界面：批量按钮文案、全选框状态
+  function syncOfficialPickUI() {
+    var n = pickedOfficialSegments().length;
+    var btn = $('off-batch-run');
+    if (btn) {
+      btn.textContent = '批量计算勾选号段（已选 ' + n + ' 个）';
+      btn.disabled = n === 0;
+    }
+    var all = $('off-pick-all');
+    if (all) {
+      var total = document.querySelectorAll('#off-rank-table tbody input[data-seg]').length;
+      var picked = document.querySelectorAll('#off-rank-table tbody input[data-seg]:checked').length;
+      all.checked = total > 0 && picked === total;
+      all.indeterminate = picked > 0 && picked < total;
+    }
+  }
+
+  function renderOfficialRank() {
+    var kw = ($('off-kw').value || '').trim().toUpperCase();
+    var sortBy = $('off-sort').value;
+    var limit = parseInt($('off-limit').value, 10) || 0;   // 0 = 不限
+    var rows = realState.segments.filter(function (s) {
+      if (!kw) { return true; }
+      return (s.segment || '').toUpperCase().indexOf(kw) >= 0 ||
+        (s.release_date || '').indexOf(kw) >= 0 ||
+        (s.plate_type || '').indexOf(kw) >= 0;
+    });
+    rows.sort(function (a, b) {
+      if (sortBy === 'score') { return segBestScore(b) - segBestScore(a); }
+      if (sortBy === 'ratio') { return (b.good_ratio || 0) - (a.good_ratio || 0); }
+      if (sortBy === 'date') { return (b.release_date || '').localeCompare(a.release_date || ''); }
+      return segExpectedValue(b) - segExpectedValue(a) || (b.good_ratio || 0) - (a.good_ratio || 0);
+    });
+    if (limit > 0) { rows = rows.slice(0, limit); }
+
+    var tbody = $('off-rank-table').querySelector('tbody');
+    tbody.innerHTML = '';
+    if (!rows.length) {
+      var tr = document.createElement('tr');
+      var td = document.createElement('td');
+      td.colSpan = 12;
+      td.textContent = '还没有官方号段数据：去 Tab④「官方号段录入与维护」手动粘贴或用图片 OCR 录入';
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      syncOfficialPickUI();
+      return;
+    }
+    rows.forEach(function (s, idx) {
+      var tr = document.createElement('tr');
+      // 勾选列：勾上就参与批量计算
+      var pickTd = document.createElement('td');
+      pickTd.className = 'pick-col';
+      var pick = document.createElement('input');
+      pick.type = 'checkbox';
+      pick.dataset.seg = s.segment;
+      pick.checked = !!officialPicked[s.segment];
+      pick.onchange = function () {
+        if (pick.checked) { officialPicked[s.segment] = true; }
+        else { delete officialPicked[s.segment]; }
+        syncOfficialPickUI();
+      };
+      pickTd.appendChild(pick);
+      tr.appendChild(pickTd);
+
+      var cells = [];
+      cells.push(String(idx + 1));
+      cells.push(s.segment);
+      cells.push(s.release_date || '-');
+      cells.push(s.age_days === null || s.age_days === undefined ? '-' : s.age_days + ' 天');
+      cells.push(s.shape || '-');
+      cells.push(fmt(s.valid_count));
+      cells.push(fmt(s.good_count));
+      cells.push((s.good_ratio || 0) + '%');
+      cells.push((s.best_plates || []).length ? s.best_plates[0].plate : '-');
+      cells.push((s.best_value === undefined || s.best_value === null) ? '-' : s.best_value.toFixed(1));
+      cells.forEach(function (v, i) {
+        var td = document.createElement('td');
+        // 数字列的 class 必须和表头一致，否则表头右对齐、数据左对齐，看着就错位
+        // cells 下标：0=序号 1=号段 2=投放时间 3=已过天数 4=形态 5=可用号
+        //            6=好号数 7=好号占比 8=最佳号 9=期望价值
+        if (i === 3 || i === 5 || i === 6 || i === 7 || i === 9) { td.className = 'num'; }
+        td.textContent = v;
+        tr.appendChild(td);
+      });
+      var opTd = document.createElement('td');
+      opTd.className = 'op-col';
+      var btn = document.createElement('button');
+      btn.className = 'btn-mini';
+      btn.textContent = '看好号';
+      btn.onclick = function () { openOfficialPool(s); };
+      opTd.appendChild(btn);
+      tr.appendChild(opTd);
+      tbody.appendChild(tr);
+    });
+    syncOfficialPickUI();
+  }
+
+  // 批量计算：一次算多个勾选号段，结果并入共用号码清单
+  // 口径：计算时不做好号过滤（only_good=false），全部算出来后在号码清单里再筛
+  function runOfficialBatch() {
+    var picked = pickedOfficialSegments();
+    if (!picked.length) {
+      showMsg('off-msg', '先在号段表里勾选要算的号段', 'error');
+      return;
+    }
+    // 后端认这组字段：首字母 + 号段起止 + 是否区间 + 投放信息
+    var segments = picked.map(function (s) {
+      return {
+        first: s.first,
+        body_start: s.body_start,
+        body_end: s.body_end,
+        is_range: s.is_range,
+        release_date: s.release_date,
+        age_days: s.age_days,
+        // 号牌种类：用来判定「首次投放的号段当天就开放自编」
+        plate_type: s.plate_type
+      };
+    });
+    // 返回条数按勾选号段的可用号总量给（上限 20000），保证「全部算出来」
+    var need = 0;
+    picked.forEach(function (s) { need += s.valid_count || 0; });
+    var limit = Math.min(20000, Math.max(2000, need));
+    var payload = {
+      segments: segments,
+      only_good: false,
+      sort_by: $('pool-sort').value || 'value',
+      limit: limit
+    };
+    poolState.request = payload;
+    var btn = $('off-batch-run');
+    btn.disabled = true;
+    showMsg('off-msg', '正在计算 ' + picked.length + ' 个号段…（' +
+      picked.map(function (s) { return s.segment; }).join('、') + '）', 'info');
+    post('/api/pick/pool', payload)
+      .then(function (data) {
+        renderPool(data, {
+          lane: 'official',
+          label: '链路 B · ' + picked.length + ' 个号段',
+          note: '批量计算：' + picked.length + ' 个号段',
+          spaceLabel: '号段空间'
+        });
+        $('pool-fill').disabled = false;
+        showMsg('off-msg', '已算完 ' + picked.length + ' 个号段，结果在「号码清单」', 'info');
+        showMsg('pool-msg', '已算 ' + picked.length + ' 个号段，共 ' + fmt(data.valid_count) +
+          ' 个可用号，其中有靓号结构 ' + fmt(data.good_count) + ' 个，已按「' + sortLabel() +
+          '」排序，结果在下方清单', 'info');
+      })
+      .catch(function (err) {
+        showMsg('off-msg', '批量计算失败：' + err.message, 'error');
+      })
+      .finally(function () { syncOfficialPickUI(); });
+  }
+
+  // 链路 B：打开某个官方号段的好号清单 → 结果进共用号码清单
+  function openOfficialPool(seg) {
+    realState.selected = seg.segment;
+    var payload = {
+      official_segment: seg.segment,
+      only_good: false,
+      sort_by: $('pool-sort').value || 'value',
+      limit: 500
+    };
+    poolState.request = payload;
+    showMsg('pool-msg', '正在按官方号段 ' + seg.segment + ' 生成好号清单…', 'info');
+    post('/api/pick/pool', payload)
+      .then(function (data) {
+        renderPool(data, {
+          lane: 'official',
+          label: '链路 B · ' + seg.segment,
+          note: '投放 ' + (seg.release_date || '-') + '（已 ' +
+            (seg.age_days === null || seg.age_days === undefined ? '-' : seg.age_days) + ' 天）',
+          spaceLabel: '号段空间'
+        });
+        $('pool-fill').disabled = false;
+        showMsg('pool-msg', '号段 ' + seg.segment + ' 共 ' + fmt(data.valid_count) +
+          ' 个可用号，其中好号 ' + fmt(data.good_count) + ' 个，已按「' + sortLabel() +
+          '」排序，结果在下方清单', 'info');
+      })
+      .catch(function (err) { showMsg('pool-msg', '生成失败：' + err.message, 'error'); });
+  }
+
+  // Tab② 内部两条链路的切换（号码清单模块两条链路共用，不随切换变化）
+  function switchLane(lane) {
+    Array.prototype.forEach.call(document.querySelectorAll('.lane-btn'), function (b) {
+      b.classList.toggle('active', b.dataset.lane === lane);
+    });
+    $('lane-custom').classList.toggle('hidden', lane !== 'custom');
+    $('lane-official').classList.toggle('hidden', lane !== 'official');
+    if (lane === 'official' && !realState.segments.length) {
+      loadRealSegments();
+    }
+    showMsg('pool-msg', '');
+  }
+
+  bind('real-add', 'click', openAddSegmentModal);
+  bind('real-refresh', 'click', function () { loadRealStatus().then(loadRealSegments); });
+  bind('real-open', 'click', function () {
+    window.open('https://tj.122.gov.cn/#/vehxhhdpub', '_blank');
+  });
+  bind('real-kw', 'input', renderRealSegments);
+  bind('real-sort', 'change', renderRealSegments);
+  bind('real-limit', 'change', renderRealSegments);
+  bind('real-export', 'click', exportRealSegments);
+
+  // Tab② 两条链路的切换与筛选
+  Array.prototype.forEach.call(document.querySelectorAll('.lane-btn'), function (btn) {
+    btn.onclick = function () { switchLane(btn.dataset.lane); };
+  });
+  bind('off-kw', 'input', renderOfficialRank);
+  bind('off-sort', 'change', renderOfficialRank);
+  bind('off-limit', 'change', renderOfficialRank);
+  // 表头全选：只作用于当前列表（受「显示条数」限制），已勾选的其它号段不受影响
+  bind('off-pick-all', 'change', function () {
+    var on = this.checked;
+    Array.prototype.forEach.call(
+      document.querySelectorAll('#off-rank-table tbody input[data-seg]'),
+      function (cb) {
+        cb.checked = on;
+        if (on) { officialPicked[cb.dataset.seg] = true; }
+        else { delete officialPicked[cb.dataset.seg]; }
+      });
+    syncOfficialPickUI();
+  });
+  bind('off-batch-run', 'click', runOfficialBatch);
+
+
+  renderWishlist();
+
+  // 支持 #analyse / #plates / #pick / #real 直达某个 Tab（放在最后：此时各模块状态已就绪）
+  (function () {
+    var wanted = (location.hash || '').slice(1);
+    if (wanted && document.querySelector('.tab-btn[data-tab="' + wanted + '"]')) {
+      switchTab(wanted);
+    }
+  })();
+
+  if (!window.echarts) {
+    showMsg('analyse-msg', '图表库（ECharts）加载失败，请检查网络后刷新页面', 'error');
+  }
+})();
+</script>
+</body>
+</html>
