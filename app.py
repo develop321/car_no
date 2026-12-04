@@ -125,6 +125,21 @@ def get_month_index(force=False):
             pass
 
     data = analyse.scan_month_index()
+    if not data.get('months'):
+        # 扫描结果为空多半是站点临时不可用或网络抖动：空索引一旦进缓存，
+        # 之后 6 小时所有月份都会「找不到对应页面」。保留原缓存，本次不落盘。
+        print('[warn] 公告列表扫描结果为空，保留原索引缓存')
+        with _cache_lock:
+            if _month_index_cache['data'] and _month_index_cache['data'].get('months'):
+                return _month_index_cache['data']
+        try:
+            with open(MONTH_INDEX_FILE, 'r', encoding='utf-8') as f:
+                disk = json.load(f)
+            if disk.get('data') and disk['data'].get('months'):
+                return disk['data']
+        except Exception:
+            pass
+        return data
     with _cache_lock:
         _month_index_cache['data'] = data
         _month_index_cache['ts'] = time.time()
@@ -183,6 +198,8 @@ def fetch_analyse_by_months(months, force=False):
         else:
             missing.append(ym)
     if not pages:
+        if not index.get('months'):
+            raise ValueError('公告列表索引为空：站点可能临时不可用，请稍后点「刷新月份列表」重试')
         raise ValueError('所选月份在公告列表里找不到对应页面：%s' % '、'.join(missing))
 
     ret, _ = analyse.run_pages(sorted(pages))
