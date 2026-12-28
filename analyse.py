@@ -235,7 +235,12 @@ def collect_person_set_data(url):
     target_links = tree.xpath('//div[@class="process"]/p/span/p/a')
     for link in target_links:
         href = link.get('href')
-        text = link.get('textvalue') or link.xpath('./span/text()')[1]
+        # 标题优先取 textvalue 属性（新版页面），否则取 span 文本的最后一个；
+        # 两者都空的是页面占位链接（无标题），无法判定类型，跳过
+        text = link.get('textvalue')
+        if not text:
+            span_texts = [t.strip() for t in link.xpath('./span/text()') if t.strip()]
+            text = span_texts[-1] if span_texts else ''
         if '个人普通车摇号指标配置结果' in text:
             ret.append(href)
     return ret
